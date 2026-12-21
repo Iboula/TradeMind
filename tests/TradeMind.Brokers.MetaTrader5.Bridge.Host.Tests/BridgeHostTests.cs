@@ -208,7 +208,7 @@ public sealed class BridgeHostTests
         {
             await client.OpenAsync(CancellationToken.None);
             await client.AuthenticateAsync(CancellationToken.None);
-            var submit = await client.SendAsync(Wire("submit-order", new Dictionary<string, string> { ["account_id"] = "mt5-demo-account", ["client_order_id"] = "integration-market", ["instrument"] = "EURUSD", ["side"] = "Buy", ["order_type"] = "Market", ["quantity"] = "1", ["time_in_force"] = "Day" }), CancellationToken.None);
+            var submit = await client.SendAsync(Wire("submit-order", new Dictionary<string, string> { ["account_id"] = "mt5-demo-account", ["client_order_id"] = "integration-market", ["instrument"] = "EURUSD", ["side"] = "Buy", ["order_type"] = "Market", ["quantity"] = "1", ["stop_loss"] = "1.05", ["time_in_force"] = "Day" }), CancellationToken.None);
             Assert.Contains("ORDER_SUBMITTED", submit, StringComparison.Ordinal);
             var orderJson = JsonDocument.Parse(submit).RootElement.GetProperty("fields").GetProperty("order").GetString()!;
             var orderId = JsonDocument.Parse(orderJson).RootElement.GetProperty("orderId").GetString()!;

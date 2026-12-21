@@ -94,6 +94,9 @@ public sealed class TerminalBridgeApplication(
 
     private bool IsReady(TerminalAgentSnapshot snapshot) => configuration.Enabled && configuration.DemoOnly && !configuration.AllowLive && snapshot.IsReady(timeProvider.GetUtcNow(), TimeSpan.FromSeconds(configuration.AgentHeartbeatTimeoutSeconds));
 
+    // Advertised by the Expert Advisor from version 2.1: an older EA would silently drop stop_loss and take_profit.
+    internal const string ProtectiveStopsCapability = "demo.market.write.stops";
+
     private DemoWriteDecision ValidateDemoWrite(string command, IReadOnlyDictionary<string, string> fields)
     {
         if (!configuration.EnableWriteTests) return new(false, "LIVE_MODE_FORBIDDEN", "Demo write tests are disabled.");
@@ -107,10 +110,16 @@ public sealed class TerminalBridgeApplication(
         if (!fields.TryGetValue("order_type", out var orderType) || !orderType.Equals("Market", StringComparison.OrdinalIgnoreCase)) return new(false, "INVALID_REQUEST", "Only one market order is permitted.");
         if (!fields.TryGetValue("quantity", out var quantityText) || !decimal.TryParse(quantityText, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantity) || quantity != configuration.WriteTestMinimumVolume) return new(false, "INVALID_QUANTITY", "The demo smoke test requires the configured minimum volume.");
         if (!Required(fields, "account_id") || !Required(fields, "client_order_id")) return new(false, "INVALID_REQUEST", "The demo order identifiers are required.");
+        if (!PositivePrice(fields, "stop_loss")) return new(false, "STOP_LOSS_REQUIRED", "A stop loss is required to open a position.");
+        if (fields.ContainsKey("take_profit") && !PositivePrice(fields, "take_profit")) return new(false, "INVALID_STOPS", "The take profit is not a valid price.");
+        if (!agent.Snapshot.Capabilities.Contains(ProtectiveStopsCapability, StringComparer.Ordinal))
+            return new(false, "STOP_LOSS_UNSUPPORTED", "The connected Expert Advisor does not transmit stop loss and take profit; upgrade it to version 2.1 or later.");
         return DemoWriteDecision.Accept();
     }
 
     private static bool RequiredTrue(IReadOnlyDictionary<string, string> fields, string name) => fields.TryGetValue(name, out var value) && value.Equals("true", StringComparison.OrdinalIgnoreCase);
+    private static bool PositivePrice(IReadOnlyDictionary<string, string> fields, string name) =>
+        fields.TryGetValue(name, out var value) && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var price) && price > 0;
     private static bool Required(IReadOnlyDictionary<string, string> fields, string name) => fields.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value);
 
     private static TerminalHandshakeResponse HandshakeFailure(string code) => new(false, code, "1.0", string.Empty, 0, string.Empty, "Demo", false, false, true, string.Empty, []);

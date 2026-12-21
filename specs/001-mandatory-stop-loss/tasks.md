@@ -8,10 +8,10 @@ Chaque tâche suit le cycle test d'abord : test rouge, code, test vert.
 - [x] T4 — Tests puis règles `STOP_LOSS_WRONG_SIDE` et `STOP_LOSS_TOO_CLOSE`, plus `REFERENCE_PRICE_UNAVAILABLE` pour un ordre Market sans entrée approuvée
 - [x] T5 — Tests de propriétés sur (côté, prix, SL, distance minimale)
 - [x] T6 — `InMemoryBrokerConnector` annonce déjà `StopLoss` ; retrait de cette capacité côté MT5 tant que le pont ne la transmet pas
-- [ ] T7 — Protocole du pont : champs `stop_loss`/`take_profit`, nouvelle version, refus d'une écriture en v1 ; tests Contracts, Host et TerminalBridge
-- [ ] T8 — EA MQL5 : `trade.sl`/`trade.tp`, refus si absent ; mise à jour de la procédure de smoke test démo
+- [x] T7 — Protocole du pont : champs `stop_loss`/`take_profit` ; la version de l'EA est signalée par la capacité `demo.market.write.stops` et un EA plus ancien est refusé (`STOP_LOSS_UNSUPPORTED`) ; tests MT5, Host et TerminalBridge
+- [x] T8 — EA MQL5 (v2.1) : `trade.sl`/`trade.tp`, refus si absent ; mise à jour de la procédure de smoke test démo
 - [x] T9 — Mettre à jour les tests existants qui envoyaient des ordres sans SL
-- [ ] T10 — Mapper le rejet broker « stops invalides » vers `STOP_LOSS_TOO_CLOSE`, sans retry
+- [x] T10 — Le rejet broker « stops invalides » reste `INVALID_STOPS` (catégorie `InvalidStops`), jamais réessayé ; `STOP_LOSS_TOO_CLOSE` reste la règle de pré-validation
 - [x] T11 — ADR-0023 et mise à jour de la documentation broker et MT5
 - [ ] T12 — CI verte, revue, puis validation par Ibrahima avant la fusion
 

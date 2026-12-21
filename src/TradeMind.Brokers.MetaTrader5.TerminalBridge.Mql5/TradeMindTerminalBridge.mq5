@@ -1,5 +1,5 @@
 #property strict
-#property version   "2.0"
+#property version   "2.1"
 
 input string BridgeUrl = "https://127.0.0.1:5001";
 input string AgentToken = "";
@@ -29,7 +29,7 @@ void PollBridge()
   {
    string response;
    string payload = StringFormat(
-      "{\"protocolVersion\":\"1.0\",\"terminalVersion\":\"MT5\",\"terminalBuild\":%d,\"terminalArchitecture\":\"x64\",\"demoAccount\":%s,\"accountEnvironment\":\"%s\",\"tradingEnabled\":%s,\"readOnly\":false,\"accountId\":\"%I64d\",\"capabilities\":[\"account.read\",\"instrument.read\",\"orders.read\",\"positions.read\",\"heartbeat\",\"demo.market.write\",\"demo.position.close\"]}",
+      "{\"protocolVersion\":\"1.0\",\"terminalVersion\":\"MT5\",\"terminalBuild\":%d,\"terminalArchitecture\":\"x64\",\"demoAccount\":%s,\"accountEnvironment\":\"%s\",\"tradingEnabled\":%s,\"readOnly\":false,\"accountId\":\"%I64d\",\"capabilities\":[\"account.read\",\"instrument.read\",\"orders.read\",\"positions.read\",\"heartbeat\",\"demo.market.write\",\"demo.market.write.stops\",\"demo.position.close\"]}",
       (int)TerminalInfoInteger(TERMINAL_BUILD),
       IsDemo() ? "true" : "false",
       AccountEnvironment(),
@@ -136,13 +136,33 @@ void SubmitDemoMarketOrder(string commandId, string request)
       SendResult(commandId, false, "NO_CONNECTION", "A current market tick is required", "{}");
       return;
      }
+   string stopLossText = JsonString(request, "stop_loss");
+   string takeProfitText = JsonString(request, "take_profit");
+   if(StringLen(stopLossText) == 0)
+     {
+      SendResult(commandId, false, "STOP_LOSS_REQUIRED", "A stop loss is required to open a position", "{}");
+      return;
+     }
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   double entry = side == "Buy" ? tick.ask : tick.bid;
+   double stopLoss = NormalizeDouble(StringToDouble(stopLossText), digits);
+   double takeProfit = StringLen(takeProfitText) > 0 ? NormalizeDouble(StringToDouble(takeProfitText), digits) : 0.0;
+   double minimumDistance = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
+   if(!StopsAreValid(side, entry, stopLoss, takeProfit, minimumDistance, StringLen(takeProfitText) > 0))
+     {
+      SendResult(commandId, false, "INVALID_STOPS", "The stop loss or take profit is invalid for the current price", "{}");
+      return;
+     }
    MqlTradeRequest trade = {};
    MqlTradeResult result = {};
    trade.action = TRADE_ACTION_DEAL;
    trade.symbol = symbol;
    trade.volume = volume;
    trade.type = side == "Buy" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-   trade.price = side == "Buy" ? tick.ask : tick.bid;
+   trade.price = entry;
+   trade.sl = stopLoss;
+   trade.tp = takeProfit;
    trade.deviation = 20;
    trade.type_filling = ORDER_FILLING_IOC;
    if(!OrderSend(trade, result) || !TradeRetcodeSucceeded(result.retcode))
@@ -333,6 +353,22 @@ bool IsMinimumVolume(string symbol, double volume)
    return(MathAbs((volume - minimum) / step - MathRound((volume - minimum) / step)) < 0.0000001);
   }
 
+bool StopsAreValid(string side, double entry, double stopLoss, double takeProfit, double minimumDistance, bool hasTakeProfit)
+  {
+   if(stopLoss <= 0.0) return(false);
+   if(side == "Buy")
+     {
+      if(stopLoss >= entry || entry - stopLoss < minimumDistance) return(false);
+      if(hasTakeProfit && (takeProfit <= entry || takeProfit - entry < minimumDistance)) return(false);
+     }
+   else
+     {
+      if(stopLoss <= entry || stopLoss - entry < minimumDistance) return(false);
+      if(hasTakeProfit && (takeProfit >= entry || entry - takeProfit < minimumDistance)) return(false);
+     }
+   return(true);
+  }
+
 bool TradeRetcodeSucceeded(uint retcode)
   {
    return(retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_DONE_PARTIAL || retcode == TRADE_RETCODE_PLACED);
@@ -341,6 +377,7 @@ bool TradeRetcodeSucceeded(uint retcode)
 string NormalizeTradeError(uint retcode)
   {
    if(retcode == TRADE_RETCODE_INVALID_VOLUME) return("INVALID_VOLUME");
+   if(retcode == TRADE_RETCODE_INVALID_STOPS) return("INVALID_STOPS");
    if(retcode == TRADE_RETCODE_MARKET_CLOSED) return("MARKET_CLOSED");
    if(retcode == TRADE_RETCODE_NO_MONEY) return("INSUFFICIENT_MARGIN");
    if(retcode == TRADE_RETCODE_TRADE_DISABLED) return("DEMO_EXECUTION_REQUIRED");

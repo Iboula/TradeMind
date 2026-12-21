@@ -29,6 +29,11 @@ The following must all be true before the test is allowed to write:
   `https://localhost:65172` when using the preserved Development launch
   profile;
 - `MT5_REAL_TEST_SYMBOL=XAUUSD-VIP`;
+- `MT5_REAL_DEMO_REFERENCE_PRICE` holds the current ask of the symbol, read
+  from the terminal just before the run. The test places the stop loss below
+  it, at the larger of three times `MinimumStopDistance` and 0.5 % of the
+  price (ADR-0023: no order opens without a stop);
+- the EA is version 2.1 or later, so it transmits the stop loss;
 - the selected symbol has no open position or pending order before the test;
 - the operator has explicitly confirmed that one Demo order may be sent.
 
@@ -82,13 +87,15 @@ $env:MT5_REAL_TESTS = "true"
 $env:MT5_REAL_WRITE_TESTS = "true"
 $env:MT5_REAL_DEMO_CONFIRMATION = "I_CONFIRM_ONE_DEMO_ORDER"
 $env:MT5_REAL_TEST_SYMBOL = "XAUUSD-VIP"
+$env:MT5_REAL_DEMO_REFERENCE_PRICE = "<current ask, e.g. 2650.10>"
 $env:MT5_BRIDGE_HOST_ENDPOINT = "https://localhost:65172"
 dotnet test .\tests\TradeMind.Brokers.MetaTrader5.Tests\TradeMind.Brokers.MetaTrader5.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~Opt_in_real_demo_order"
 ```
 
 The test reads the account and selected instrument before submitting. It
 verifies the broker-reported trading specification and free margin, uses the
-instrument's `MinimumQuantity`, sends a single market order, checks a filled
+instrument's `MinimumQuantity`, sends a single market order with a protective
+stop loss, checks a filled
 order and execution, verifies idempotent replay and conflict handling without
 a second external order, closes that position, and finally reads positions
 and pending orders again. A cleanup failure is a critical incident:

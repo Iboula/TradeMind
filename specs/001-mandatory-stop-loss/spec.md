@@ -1,6 +1,6 @@
 # Spec 001 — Stop-loss obligatoire
 
-- **Statut :** partie 1 (validateur .NET) implémentée ; partie 2 (protocole du pont et EA MQL5) à venir
+- **Statut :** parties 1 (validateur .NET) et 2 (protocole du pont et EA MQL5 v2.1) implémentées
 - **Epic :** E3 — Sécuriser la chaîne d'exécution
 - **Story :** US-3.1
 - **Exigences :** FR-06, FR-09, NFR-05

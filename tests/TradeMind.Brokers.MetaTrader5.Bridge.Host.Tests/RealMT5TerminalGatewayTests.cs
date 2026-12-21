@@ -118,6 +118,57 @@ public sealed class RealMT5TerminalGatewayTests
     }
 
     [Fact]
+    public async Task Real_gateway_rejects_demo_order_without_stop_loss()
+    {
+        var transport = new FakeTransport();
+        var gateway = CreateGateway(transport);
+        await gateway.StartAsync(CancellationToken.None);
+        var fields = ExecutionFields("Demo");
+        fields.Remove("stop_loss");
+
+        var result = await gateway.ExecuteAsync(new TerminalCommand("submit-order", fields), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("STOP_LOSS_REQUIRED", result.Code);
+        Assert.Equal(0, transport.ExecuteCount);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1.2")]
+    [InlineData("not-a-price")]
+    public async Task Real_gateway_rejects_demo_order_with_invalid_stop_loss(string stopLoss)
+    {
+        var transport = new FakeTransport();
+        var gateway = CreateGateway(transport);
+        await gateway.StartAsync(CancellationToken.None);
+        var fields = ExecutionFields("Demo");
+        fields["stop_loss"] = stopLoss;
+
+        var result = await gateway.ExecuteAsync(new TerminalCommand("submit-order", fields), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("STOP_LOSS_REQUIRED", result.Code);
+        Assert.Equal(0, transport.ExecuteCount);
+    }
+
+    [Fact]
+    public async Task Real_gateway_rejects_demo_order_with_invalid_take_profit()
+    {
+        var transport = new FakeTransport();
+        var gateway = CreateGateway(transport);
+        await gateway.StartAsync(CancellationToken.None);
+        var fields = ExecutionFields("Demo");
+        fields["take_profit"] = "0";
+
+        var result = await gateway.ExecuteAsync(new TerminalCommand("submit-order", fields), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("INVALID_STOPS", result.Code);
+        Assert.Equal(0, transport.ExecuteCount);
+    }
+
+    [Fact]
     public async Task Lost_heartbeat_reconnects_with_bounded_attempts_and_does_not_retry_the_order()
     {
         var transport = new FakeTransport();
@@ -213,7 +264,8 @@ public sealed class RealMT5TerminalGatewayTests
         ["execution_session_valid"] = "true",
         ["permission"] = "true",
         ["capability"] = "true",
-        ["heartbeat_valid"] = "true"
+        ["heartbeat_valid"] = "true",
+        ["stop_loss"] = "1.0850"
     };
 
     private sealed class FakeDiscovery : IMT5TerminalDiscovery
