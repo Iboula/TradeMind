@@ -1,10 +1,10 @@
 # Risk Engine
 
-The Risk Engine evaluates an eligible `TradingDecisionResult` without placing an order. It is deliberately independent from brokers, MT5, HTTP, persistence and concrete AI providers.
+The Risk Engine evaluates an eligible `TradeProposal` without placing an order. Since spec 003 (ADR-0025) the proposal is its only input: an AI `TradingDecisionResult` is translated by `TradeProposalAdapters.FromDecision`, and a deterministic strategy, a backtest or an operator builds a `TradeProposal` directly and is sized by exactly the same rules. It is deliberately independent from brokers, MT5, HTTP, persistence and concrete AI providers.
 
 The pipeline is deterministic:
 
-`TradingDecisionResult -> eligibility -> effective budget -> stop distance -> R multiples -> position sizing -> exposure reduction -> RiskAssessmentResult`
+`TradeProposal (or TradingDecisionResult -> TradeProposal) -> eligibility -> effective budget -> stop distance -> R multiples -> position sizing -> exposure reduction -> RiskAssessmentResult`
 
 Risk budgets are expressed in an explicit account currency. The smallest positive remaining constraint wins. Position sizing uses decimal arithmetic and the conservative formula `(StopDistance / TickSize) * TickValue`; quantities are rounded down to the configured quantity step. Tick size, tick value, currencies and exposure metadata are supplied by the caller and are never inferred from an instrument symbol.
 
