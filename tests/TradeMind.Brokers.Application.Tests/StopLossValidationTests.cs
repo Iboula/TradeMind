@@ -155,8 +155,8 @@ public sealed class StopLossValidationTests
     {
         var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var distance = new StopDistance(new Price(entry), new Price(stop), Math.Abs(entry - stop), 0.01m, Math.Abs(entry - stop) / 0.01m, entry > stop ? MarketDirection.Long : MarketDirection.Short);
-        return new(RiskAssessmentId.New(), TradingDecisionId.New(), MarketContextId.New(), new("XAUUSD"), Timeframe.M1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
-            null, distance, null, [], null, null, [], [], [], [], [], [], now.AddMinutes(-1), now);
+        return new(RiskAssessmentId.New(), Guid.NewGuid(), Guid.NewGuid(), new("XAUUSD"), Timeframe.M1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
+            null, distance, null, [], null, null, [], [], [], [], now.AddMinutes(-1), now);
     }
 
     private sealed class FixedClock : IBrokerClock { public DateTimeOffset UtcNow => new(2026, 1, 1, 0, 0, 1, TimeSpan.Zero); }

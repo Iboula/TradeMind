@@ -224,8 +224,8 @@ internal static class TradingWorkspaceTestData
             : null;
         return new RiskAssessmentResult(
             id,
-            decision.DecisionId,
-            decision.MarketContextId,
+            decision.DecisionId.Value,
+            decision.MarketContextId.Value,
             decision.Instrument,
             decision.Timeframe,
             RiskStrategy.Conservative,
@@ -238,8 +238,6 @@ internal static class TradingWorkspaceTestData
             null,
             null,
             [constraint],
-            decision.Risks,
-            decision.Traces,
             [],
             [],
             [],

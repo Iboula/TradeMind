@@ -1,7 +1,5 @@
 using Microsoft.Extensions.Options;
-using TradeMind.AI.ExpertAgents.Domain;
 using TradeMind.AI.RiskEngine.Domain;
-using TradeMind.AI.TradingDecisions.Domain;
 
 namespace TradeMind.AI.RiskEngine.Application;
 
@@ -41,7 +39,6 @@ public sealed class DefaultRiskEligibilityPolicy(
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
-        var decision = request.Decision;
         var proposal = request.Proposal;
 
         if (request.Version != RiskAssessmentRequest.CurrentVersion)
@@ -49,18 +46,13 @@ public sealed class DefaultRiskEligibilityPolicy(
             return Reject(RiskRejectionCode.UnsupportedRequestVersion, "The risk assessment request version is not supported.");
         }
 
-        // Checks specific to an AI decision. Every other rule below reads only the neutral proposal (spec 003).
-        if (decision is not null && decision.SchemaVersion != TradingDecisionResult.CurrentSchemaVersion)
+        // Every rule reads only the neutral proposal (spec 003, ADR-0025).
+        if (!proposal.SourceSchemaSupported)
         {
-            return Reject(RiskRejectionCode.UnsupportedDecisionVersion, "The trading decision schema version is not supported.");
+            return Reject(RiskRejectionCode.UnsupportedDecisionVersion, "The schema version of the proposal source is not supported.");
         }
 
-        if (decision is not null && decision.DecisionId != request.DecisionId)
-        {
-            return Reject(RiskRejectionCode.DecisionMismatch, "The request decision id does not match the supplied decision.");
-        }
-
-        if (proposal.ProposalId != request.DecisionId.Value)
+        if (proposal.ProposalId != request.ProposalId)
         {
             return Reject(RiskRejectionCode.DecisionMismatch, "The request id does not match the supplied proposal.");
         }

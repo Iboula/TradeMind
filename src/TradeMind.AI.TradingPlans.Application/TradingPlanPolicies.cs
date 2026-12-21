@@ -62,7 +62,7 @@ public sealed class DefaultTradingPlanEligibilityPolicy(
             return Reject(TradingPlanEligibilityCode.UnsupportedRiskVersion, "The risk assessment schema version is not supported.");
         }
 
-        if (decision.DecisionId != request.DecisionId || decision.DecisionId != risk.DecisionId)
+        if (decision.DecisionId != request.DecisionId || decision.DecisionId.Value != risk.ProposalId)
         {
             return Reject(TradingPlanEligibilityCode.DecisionIdMismatch, "The plan decision id does not match the decision and risk assessment.");
         }
@@ -72,7 +72,7 @@ public sealed class DefaultTradingPlanEligibilityPolicy(
             return Reject(TradingPlanEligibilityCode.RiskAssessmentIdMismatch, "The plan risk assessment id does not match the supplied risk assessment.");
         }
 
-        if (decision.MarketContextId != request.MarketContextId || risk.MarketContextId != request.MarketContextId)
+        if (decision.MarketContextId != request.MarketContextId || risk.ContextId != request.MarketContextId.Value)
         {
             return Reject(TradingPlanEligibilityCode.ContextMismatch, "The decision and risk assessment use different market contexts.");
         }

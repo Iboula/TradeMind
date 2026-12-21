@@ -251,8 +251,8 @@ internal static class PaperTradingTestData
         var position = new PositionSizeProposal(1m, 1m, 1m, new Money(100, currency), new Money(100, currency), null, 1m, 1m, 100m, false);
         var assessment = new RiskAssessmentResult(
             assessmentId,
-            decisionId,
-            contextId,
+            decisionId.Value,
+            contextId.Value,
             instrument,
             timeframe,
             RiskStrategy.Conservative,
@@ -265,8 +265,6 @@ internal static class PaperTradingTestData
             null,
             null,
             [],
-            [risk],
-            [trace],
             [],
             [],
             [],

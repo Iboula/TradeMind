@@ -106,7 +106,7 @@ public sealed class TradingWorkspaceBuilder(
         var warnings = Bound(BuildWarnings(request, issues), _options.MaximumWarnings, WarningComparer);
         var errors = Bound(issues.Where(issue => issue.Severity is WorkspaceIssueSeverity.Error or WorkspaceIssueSeverity.Critical || issue.Blocking), _options.MaximumErrors, IssueComparer);
         var limitations = BuildLimitations(request, timeline.Count, traces.Count, criticalRisks.Count);
-        var contextId = request.Context?.Id ?? request.Consensus?.MarketContextId ?? request.Decision?.MarketContextId ?? request.Risk?.MarketContextId ?? request.Plan?.MarketContextId;
+        var contextId = request.Context?.Id ?? request.Consensus?.MarketContextId ?? request.Decision?.MarketContextId ?? (request.Risk is null ? null : new MarketContextId(request.Risk.ContextId)) ?? request.Plan?.MarketContextId;
         var instrument = request.Context?.Instrument ?? request.Decision?.Instrument ?? request.Risk?.Instrument ?? request.Plan?.Instrument;
         var timeframe = request.Context?.Timeframe ?? request.Decision?.Timeframe ?? request.Risk?.Timeframe ?? request.Plan?.Timeframe;
 
@@ -345,11 +345,6 @@ public sealed class TradingWorkspaceBuilder(
             risks.AddRange(request.Decision.Risks.Where(risk => risk.IsCritical).Select(risk => new WorkspaceRiskProjection("decision", risk.Source.Description, risk.Source.Severity)));
         }
 
-        if (request.Risk is not null)
-        {
-            risks.AddRange(request.Risk.Risks.Where(risk => risk.IsCritical).Select(risk => new WorkspaceRiskProjection("risk", risk.Source.Description, risk.Source.Severity)));
-        }
-
         if (request.Plan is not null)
         {
             risks.AddRange(request.Plan.Risks.Where(risk => risk.IsCritical).Select(risk => new WorkspaceRiskProjection("plan", risk.Description, risk.Severity)));
@@ -400,7 +395,6 @@ public sealed class TradingWorkspaceBuilder(
         }
 
         AddDecisionTraces(traces, request.Decision);
-        AddRiskTraces(traces, request.Risk);
         if (request.Plan is not null)
         {
             foreach (var trace in request.Plan.Traces)
@@ -425,15 +419,6 @@ public sealed class TradingWorkspaceBuilder(
         foreach (var trace in decision.Traces)
         {
             traces.Add(new WorkspaceTraceReference("decision", trace.AgentRunId.Value, trace.Reference.Kind, trace.Reference.Value));
-        }
-    }
-
-    private static void AddRiskTraces(List<WorkspaceTraceReference> traces, RiskAssessmentResult? risk)
-    {
-        if (risk is null) return;
-        foreach (var trace in risk.Traces)
-        {
-            traces.Add(new WorkspaceTraceReference("risk", trace.AgentRunId.Value, trace.Reference.Kind, trace.Reference.Value));
         }
     }
 

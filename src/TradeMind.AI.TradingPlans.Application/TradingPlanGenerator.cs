@@ -462,8 +462,8 @@ public sealed class TradingPlanGenerator(
         RiskAssessmentResult risk,
         ICollection<TradingPlanWarning> warnings)
     {
+        // The Risk Engine no longer echoes AI traces (spec 003): the decision is the only source of agent traces.
         var traces = decision.Traces.Select(trace => new TradingPlanTraceReference(trace, "decision"))
-            .Concat(risk.Traces.Select(trace => new TradingPlanTraceReference(trace, "risk-engine")))
             .OrderBy(item => item.Source.AgentRunId.Value, StringComparer.Ordinal)
             .ThenBy(item => item.Source.AgentId.Value, StringComparer.Ordinal)
             .ThenBy(item => item.Source.AgentVersion.ToString(), StringComparer.Ordinal)

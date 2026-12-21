@@ -1,7 +1,4 @@
 using System.Globalization;
-using TradeMind.AI.Context.Domain;
-using TradeMind.AI.ExpertAgents.Consensus.Domain;
-using TradeMind.AI.TradingDecisions.Domain;
 using TradeMind.Market.Abstractions;
 
 namespace TradeMind.AI.RiskEngine.Domain;
@@ -426,10 +423,10 @@ public sealed record RiskAssessmentRequest
 {
     public const int CurrentVersion = 1;
 
+    /// <summary>Sizes a neutral proposal (spec 003). The engine reads nothing else about the trade.</summary>
     public RiskAssessmentRequest(
         RiskAssessmentId assessmentId,
-        TradingDecisionId decisionId,
-        TradingDecisionResult decision,
+        TradeProposal proposal,
         RiskProfile riskProfile,
         AccountRiskContext account,
         InstrumentRiskSpecification instrument,
@@ -437,63 +434,14 @@ public sealed record RiskAssessmentRequest
         RiskStrategy strategy = RiskStrategy.Conservative,
         TimeSpan? timeout = null,
         int version = CurrentVersion)
-    {
-        ArgumentNullException.ThrowIfNull(assessmentId);
-        ArgumentNullException.ThrowIfNull(decisionId);
-        ArgumentNullException.ThrowIfNull(decision);
-        ArgumentNullException.ThrowIfNull(riskProfile);
-        ArgumentNullException.ThrowIfNull(account);
-        ArgumentNullException.ThrowIfNull(instrument);
-        if (version <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(version));
-        }
-
-        if (timeout is { } value && value <= TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(timeout));
-        }
-
-        AssessmentId = assessmentId;
-        DecisionId = decisionId;
-        Decision = decision;
-        Proposal = TradeProposalAdapters.FromDecision(decision);
-        RiskProfile = riskProfile;
-        Account = account;
-        Instrument = instrument;
-        Portfolio = portfolio;
-        Strategy = strategy;
-        Timeout = timeout;
-        Version = version;
-    }
-
-    public RiskAssessmentRequest(
-        RiskAssessmentId assessmentId,
-        TradingDecisionResult decision,
-        RiskProfile riskProfile,
-        AccountRiskContext account,
-        InstrumentRiskSpecification instrument,
-        PortfolioRiskContext? portfolio = null,
-        RiskStrategy strategy = RiskStrategy.Conservative,
-        TimeSpan? timeout = null,
-        int version = CurrentVersion)
-        : this(
-            assessmentId,
-            decision?.DecisionId ?? throw new ArgumentNullException(nameof(decision)),
-            decision,
-            riskProfile,
-            account,
-            instrument,
-            portfolio,
-            strategy,
-            timeout,
-            version)
+        : this(assessmentId, proposal?.ProposalId ?? throw new ArgumentNullException(nameof(proposal)), proposal, riskProfile, account, instrument, portfolio, strategy, timeout, version)
     {
     }
 
-    /// <summary>Sizes a neutral proposal (spec 003). The proposal id is reported as the decision id of the assessment.</summary>
+    /// <summary>Sizes a proposal on behalf of a caller that expects a given proposal id; a different id is rejected as a mismatch.</summary>
     public RiskAssessmentRequest(
         RiskAssessmentId assessmentId,
+        Guid proposalId,
         TradeProposal proposal,
         RiskProfile riskProfile,
         AccountRiskContext account,
@@ -508,6 +456,11 @@ public sealed record RiskAssessmentRequest
         ArgumentNullException.ThrowIfNull(riskProfile);
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(instrument);
+        if (proposalId == Guid.Empty)
+        {
+            throw new ArgumentException("Proposal id cannot be empty.", nameof(proposalId));
+        }
+
         if (version <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(version));
@@ -519,8 +472,7 @@ public sealed record RiskAssessmentRequest
         }
 
         AssessmentId = assessmentId;
-        DecisionId = new TradingDecisionId(proposal.ProposalId);
-        Decision = null;
+        ProposalId = proposalId;
         Proposal = proposal;
         RiskProfile = riskProfile;
         Account = account;
@@ -533,12 +485,7 @@ public sealed record RiskAssessmentRequest
 
     public int Version { get; }
     public RiskAssessmentId AssessmentId { get; }
-    public TradingDecisionId DecisionId { get; }
-
-    /// <summary>The AI decision behind the proposal, if any. Only its risk annotations and traces are copied to the result.</summary>
-    public TradingDecisionResult? Decision { get; }
-
-    /// <summary>The only input the sizing rules read.</summary>
+    public Guid ProposalId { get; }
     public TradeProposal Proposal { get; }
     public RiskProfile RiskProfile { get; }
     public AccountRiskContext Account { get; }
@@ -865,8 +812,8 @@ public sealed record RiskAssessmentResult
 
     public RiskAssessmentResult(
         RiskAssessmentId assessmentId,
-        TradingDecisionId decisionId,
-        MarketContextId marketContextId,
+        Guid proposalId,
+        Guid contextId,
         Instrument instrument,
         Timeframe timeframe,
         RiskStrategy strategy,
@@ -879,8 +826,6 @@ public sealed record RiskAssessmentResult
         DrawdownAssessment? drawdown,
         ExposureAssessment? exposure,
         IReadOnlyCollection<RiskConstraintEvaluation> constraints,
-        IReadOnlyCollection<DecisionRisk> risks,
-        IReadOnlyCollection<DecisionTraceReference> traces,
         IReadOnlyCollection<string> limitations,
         IReadOnlyCollection<RiskWarning> warnings,
         IReadOnlyCollection<RiskError> errors,
@@ -889,14 +834,15 @@ public sealed record RiskAssessmentResult
         int schemaVersion = CurrentSchemaVersion)
     {
         ArgumentNullException.ThrowIfNull(assessmentId);
-        ArgumentNullException.ThrowIfNull(decisionId);
-        ArgumentNullException.ThrowIfNull(marketContextId);
+        if (proposalId == Guid.Empty || contextId == Guid.Empty)
+        {
+            throw new ArgumentException("Proposal and context ids cannot be empty.", nameof(proposalId));
+        }
+
         ArgumentNullException.ThrowIfNull(instrument);
         ArgumentNullException.ThrowIfNull(timeframe);
         ArgumentNullException.ThrowIfNull(rMultiples);
         ArgumentNullException.ThrowIfNull(constraints);
-        ArgumentNullException.ThrowIfNull(risks);
-        ArgumentNullException.ThrowIfNull(traces);
         ArgumentNullException.ThrowIfNull(limitations);
         ArgumentNullException.ThrowIfNull(warnings);
         ArgumentNullException.ThrowIfNull(errors);
@@ -911,8 +857,8 @@ public sealed record RiskAssessmentResult
         }
 
         AssessmentId = assessmentId;
-        DecisionId = decisionId;
-        MarketContextId = marketContextId;
+        ProposalId = proposalId;
+        ContextId = contextId;
         Instrument = instrument;
         Timeframe = timeframe;
         Strategy = strategy;
@@ -925,8 +871,6 @@ public sealed record RiskAssessmentResult
         Drawdown = drawdown;
         Exposure = exposure;
         Constraints = Array.AsReadOnly(constraints.ToArray());
-        Risks = Array.AsReadOnly(risks.ToArray());
-        Traces = Array.AsReadOnly(traces.ToArray());
         Limitations = Array.AsReadOnly(limitations.ToArray());
         Warnings = Array.AsReadOnly(warnings.ToArray());
         Errors = Array.AsReadOnly(errors.ToArray());
@@ -936,8 +880,12 @@ public sealed record RiskAssessmentResult
     }
 
     public RiskAssessmentId AssessmentId { get; }
-    public TradingDecisionId DecisionId { get; }
-    public MarketContextId MarketContextId { get; }
+    /// <summary>The sized proposal; for an AI decision it is the decision id.</summary>
+    public Guid ProposalId { get; }
+
+    /// <summary>The market data the proposal was built from; for an AI decision it is the market context id.</summary>
+    public Guid ContextId { get; }
+
     public Instrument Instrument { get; }
     public Timeframe Timeframe { get; }
     public RiskStrategy Strategy { get; }
@@ -950,8 +898,6 @@ public sealed record RiskAssessmentResult
     public DrawdownAssessment? Drawdown { get; }
     public ExposureAssessment? Exposure { get; }
     public IReadOnlyList<RiskConstraintEvaluation> Constraints { get; }
-    public IReadOnlyList<DecisionRisk> Risks { get; }
-    public IReadOnlyList<DecisionTraceReference> Traces { get; }
     public IReadOnlyList<string> Limitations { get; }
     public IReadOnlyList<RiskWarning> Warnings { get; }
     public IReadOnlyList<RiskError> Errors { get; }

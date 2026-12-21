@@ -167,7 +167,7 @@ public sealed class TradingPlanGeneratorTests
     }
 
     [Fact]
-    public async Task Quantity_and_traces_are_copied_from_the_risk_and_decision_sources()
+    public async Task Quantity_comes_from_the_risk_and_traces_from_the_decision()
     {
         var decision = TradingPlanTestData.Decision();
         var risk = TradingPlanTestData.Risk(decision, RiskVerdict.Reduced, quantity: 0.03m);
@@ -176,7 +176,8 @@ public sealed class TradingPlanGeneratorTests
         Assert.Equal(0.03m, result.Quantity!.FinalQuantity);
         Assert.Equal(risk.PositionSize!.ActualRisk, result.Quantity.ActualRisk);
         Assert.Contains(result.Traces, trace => trace.Origin == "decision");
-        Assert.Contains(result.Traces, trace => trace.Origin == "risk-engine");
+        // Spec 003: the Risk Engine no longer echoes the decision's agent traces, so they appear once, from the decision.
+        Assert.DoesNotContain(result.Traces, trace => trace.Origin == "risk-engine");
     }
 
     [Fact]

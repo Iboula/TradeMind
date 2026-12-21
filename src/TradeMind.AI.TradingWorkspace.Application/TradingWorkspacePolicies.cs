@@ -55,7 +55,7 @@ public sealed class DefaultTradingWorkspaceConsistencyPolicy : ITradingWorkspace
 
         AddContextIssue(issues, contextId, "consensus", request.Consensus?.MarketContextId, "Consensus does not use the workspace context.");
         AddContextIssue(issues, contextId, "decision", request.Decision?.MarketContextId, "Decision does not use the workspace context.");
-        AddContextIssue(issues, contextId, "risk", request.Risk?.MarketContextId, "Risk assessment does not use the workspace context.");
+        AddContextIssue(issues, contextId, "risk", request.Risk is null ? null : new MarketContextId(request.Risk.ContextId), "Risk assessment does not use the workspace context.");
         AddContextIssue(issues, contextId, "plan", request.Plan?.MarketContextId, "Trading plan does not use the workspace context.");
 
         AddPairIssue(issues, request.Dispatch, request.DispatchExecution?.Plan, "DISPATCH_MISMATCH", "dispatch", "Dispatch plan and execution plan do not refer to the same dispatch.",
@@ -81,7 +81,7 @@ public sealed class DefaultTradingWorkspaceConsistencyPolicy : ITradingWorkspace
             issues.Add(Issue("MISSING_DECISION_DEPENDENCY", WorkspaceIssueCategory.Completeness, WorkspaceIssueSeverity.Error, true, "risk", "Risk assessment is present without its decision dependency."));
         }
 
-        if (request.Risk is not null && request.Decision is not null && request.Risk.DecisionId != request.Decision.DecisionId)
+        if (request.Risk is not null && request.Decision is not null && request.Risk.ProposalId != request.Decision.DecisionId.Value)
         {
             issues.Add(Issue("DECISION_ID_MISMATCH", WorkspaceIssueCategory.Consistency, WorkspaceIssueSeverity.Critical, true, "risk", "Risk assessment and decision identifiers differ."));
         }

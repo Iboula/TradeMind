@@ -87,8 +87,8 @@ public sealed class RiskApprovalStoreTests(PostgreSqlBrokerFixture fixture) : IC
         var contextId = MarketContextId.New();
         var stopDistance = new StopDistance(new Price(2350.00m), new Price(2340.00m), 10m, 0.01m, 1000m, MarketDirection.Long);
         var positionSize = new PositionSizeProposal(0.010m, 0.010m, 0.010m, new Money(10m, new CurrencyCode("USD")), new Money(0.1m, new CurrencyCode("USD")), null, 0.01m, 0.01m, 100m, false);
-        var risk = new RiskAssessmentResult(assessmentId, decisionId, contextId, new("XAUUSD"), Timeframe.M1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
-            null, stopDistance, positionSize, [], null, null, [], [], [], [], [], [], Now.AddTicks(-17), Now.AddTicks(7));
+        var risk = new RiskAssessmentResult(assessmentId, decisionId.Value, contextId.Value, new("XAUUSD"), Timeframe.M1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
+            null, stopDistance, positionSize, [], null, null, [], [], [], [], Now.AddTicks(-17), Now.AddTicks(7));
         var plan = new TradingPlanResult(TradingPlanId.New(), decisionId, assessmentId, contextId, new("XAUUSD"), Timeframe.M1, TradingPlanDirection.Long, TradingPlanStrategy.DecisionAligned,
             TradingPlanStatus.Succeeded, TradingPlanType.ExecutableCandidate, RiskVerdict.Approved, null, [], null, null, [], null, [], [], [], new PreTradeChecklist([]), [], [], [], [], [], [],
             "Store test plan.", Now, Now, Now.AddHours(1));
