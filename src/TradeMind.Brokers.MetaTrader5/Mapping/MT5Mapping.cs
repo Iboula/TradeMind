@@ -73,8 +73,8 @@ internal static class MT5CapabilityMapper
         BrokerCapability.ModifyOrders |
         BrokerCapability.CancelOrders |
         BrokerCapability.ClosePositions |
-        BrokerCapability.StopLoss |
-        BrokerCapability.TakeProfit |
+        // StopLoss and TakeProfit stay unadvertised until the terminal bridge transmits them (spec 001, part 2):
+        // without them the execution validator refuses to open positions through MT5.
         BrokerCapability.Reconciliation |
         BrokerCapability.IdempotentClientOrderIds |
         (demoEnabled ? BrokerCapability.DemoTrading : BrokerCapability.None);
