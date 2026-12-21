@@ -48,6 +48,8 @@ public static class BrokersApplicationDependencyInjection
         services.TryAddSingleton<IBrokerExecutionRecordWriter, NoOpBrokerExecutionRecordWriter>();
         services.TryAddSingleton<IBrokerReconciliationRecordWriter, NoOpBrokerReconciliationRecordWriter>();
         services.TryAddSingleton<IBrokerAuditWriter, NoOpBrokerAuditWriter>();
+        services.TryAddSingleton<IRiskApprovalStore, InMemoryRiskApprovalStore>();
+        services.TryAddSingleton<IRiskApprovalRegistrar, RiskApprovalRegistrar>();
         services.AddSingleton<BrokerExecutionValidator>();
         services.AddSingleton<IBrokerExecutionService, BrokerExecutionService>();
         services.AddSingleton<IBrokerExecutionLifecycleService, BrokerExecutionLifecycleService>();

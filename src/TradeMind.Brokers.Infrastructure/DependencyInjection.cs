@@ -13,6 +13,7 @@ using TradeMind.Brokers.Infrastructure.LiveSafety;
 using TradeMind.Brokers.Infrastructure.Locking;
 using TradeMind.Brokers.Infrastructure.Persistence;
 using TradeMind.Brokers.Infrastructure.Reconciliation;
+using TradeMind.Brokers.Infrastructure.RiskApprovals;
 
 namespace TradeMind.Brokers.Infrastructure;
 
@@ -46,6 +47,7 @@ public static class BrokersInfrastructureDependencyInjection
             services.RemoveAll<IBrokerPositionOwnershipStore>();
             services.RemoveAll<IBrokerExecutionLock>();
             services.RemoveAll<IBrokerExecutionRecoveryReader>();
+            services.RemoveAll<IRiskApprovalStore>();
             services.AddSingleton<IBrokerIdempotencyStore, PostgreSqlBrokerIdempotencyStore>();
             services.AddSingleton<IBrokerExecutionRecordWriter, BrokerExecutionRecordWriter>();
             services.AddSingleton<IBrokerReconciliationRecordWriter, BrokerReconciliationRecordWriter>();
@@ -56,6 +58,7 @@ public static class BrokersInfrastructureDependencyInjection
             services.AddSingleton<IBrokerPositionOwnershipStore, PostgreSqlBrokerPositionOwnershipStore>();
             services.AddSingleton<IBrokerExecutionLock>(provider => new PostgreSqlBrokerExecutionLock(persistence.ConnectionString!, provider.GetRequiredService<TimeProvider>()));
             services.AddSingleton<IBrokerExecutionRecoveryReader, PostgreSqlBrokerExecutionRecoveryReader>();
+            services.AddSingleton<IRiskApprovalStore, PostgreSqlRiskApprovalStore>();
         }
 
         return services;

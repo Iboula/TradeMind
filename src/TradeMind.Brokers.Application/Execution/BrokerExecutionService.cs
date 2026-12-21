@@ -22,7 +22,8 @@ public sealed class BrokerExecutionService(
     ITradeMindMetrics metrics,
     IOptions<BrokerOptions> options,
     ILogger<BrokerExecutionService> logger,
-    IBrokerExecutionSafetyState? safetyState = null) : IBrokerExecutionService, IDisposable
+    IBrokerExecutionSafetyState? safetyState = null,
+    IRiskApprovalStore? riskApprovalStore = null) : IBrokerExecutionService, IDisposable
 {
     private readonly SemaphoreSlim _concurrencyGate = new(options.Value.MaximumConcurrentExecutions, options.Value.MaximumConcurrentExecutions);
     private readonly IBrokerExecutionSafetyState executionSafetyState = safetyState ?? new InMemoryBrokerExecutionSafetyState();
@@ -57,7 +58,7 @@ public sealed class BrokerExecutionService(
         linked.CancelAfter(options.Value.OperationTimeout);
         try
         {
-            var idempotent = await idempotencyStore.ExecuteAsync(idempotencyKey, requestHash, token => ExecuteConnectorAsync(context, command, connector, token), linked.Token).ConfigureAwait(false);
+            var idempotent = await idempotencyStore.ExecuteAsync(idempotencyKey, requestHash, token => ConsumeApprovalThenExecuteAsync(context, command, connector, token), linked.Token).ConfigureAwait(false);
             var result = idempotent.IsReplay ? idempotent.Result with { Status = BrokerExecutionResultStatus.Replayed } : idempotent.Result;
             if (idempotent.IsConflict) result = result with { Status = BrokerExecutionResultStatus.Conflict };
             if (idempotent.IsInProgress) result = result with { Status = BrokerExecutionResultStatus.InProgress };
@@ -153,6 +154,25 @@ public sealed class BrokerExecutionService(
         finally { _concurrencyGate.Release(); }
     }
 
+    // Spec 002 (S5): an approval serves one order. Consumption runs inside the idempotent operation, so a replay with the
+    // same idempotency key returns the original result, and the approval stays consumed even if the broker call fails.
+    private async Task<BrokerExecutionResult> ConsumeApprovalThenExecuteAsync(BrokerExecutionContext context, BrokerOrderExecutionCommand command, IBrokerConnector connector, CancellationToken cancellationToken)
+    {
+        var request = command.Order;
+        if (options.Value.RequireTradingPlanAndRiskApproval)
+        {
+            if (riskApprovalStore is null || !Guid.TryParse(request.RiskAssessmentId, out var riskAssessmentId))
+                return Rejected(request, Error(request, BrokerErrorCategory.Authorization, "RISK_APPROVAL_NOT_FOUND", "No stored risk approval matches the order.", false, false));
+            var consumption = await riskApprovalStore.TryConsumeAsync(context.TenantId ?? string.Empty, riskAssessmentId, RiskApproval.ConsumerKey(request), clock.UtcNow, cancellationToken).ConfigureAwait(false);
+            if (consumption == RiskApprovalConsumption.NotFound)
+                return Rejected(request, Error(request, BrokerErrorCategory.Authorization, "RISK_APPROVAL_NOT_FOUND", "No stored risk approval matches the order.", false, false));
+            if (consumption != RiskApprovalConsumption.Consumed)
+                return Rejected(request, Error(request, BrokerErrorCategory.Authorization, "RISK_APPROVAL_ALREADY_USED", "The risk approval was already used by another order.", false, false));
+        }
+
+        return await ExecuteConnectorAsync(context, command, connector, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<BrokerExecutionResult> ExecuteConnectorAsync(BrokerExecutionContext context, BrokerOrderExecutionCommand command, IBrokerConnector connector, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
@@ -188,7 +208,26 @@ public sealed class BrokerExecutionService(
 
     private async Task WriteAuditAsync(BrokerExecutionContext context, BrokerOrderRequest request, BrokerExecutionMode mode, BrokerExecutionResult result, CancellationToken cancellationToken)
     {
-        await auditWriter.WriteAsync(new BrokerAuditEntry(result.ExecutionId, result.Operation, result.Status.ToString(), mode == BrokerExecutionMode.Live ? BrokerPermissionNames.ExecuteLive : BrokerPermissionNames.ExecuteSimulation, mode, context.ActorId, context.TenantId, context.OrganizationId, request.ConnectorId, request.AccountId, request.ExecutionSessionId, request.TradingPlanId, context.CorrelationId, clock.UtcNow, new Dictionary<string, string> { ["client_order_id"] = request.ClientOrderId }), cancellationToken).ConfigureAwait(false);
+        var metadata = new Dictionary<string, string>
+        {
+            ["client_order_id"] = request.ClientOrderId,
+            ["decision_code"] = result.Error?.Code ?? result.Status.ToString(),
+            ["requested_quantity"] = request.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["requested_stop_loss"] = request.StopLoss?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty
+        };
+        if (request.RiskAssessmentId is not null) metadata["risk_assessment_id"] = request.RiskAssessmentId;
+        if (riskApprovalStore is not null && Guid.TryParse(request.RiskAssessmentId, out var riskAssessmentId))
+        {
+            var approval = await riskApprovalStore.FindAsync(context.TenantId ?? string.Empty, riskAssessmentId, cancellationToken).ConfigureAwait(false);
+            if (approval is not null)
+            {
+                metadata["approval_hash"] = approval.ContentHash;
+                metadata["approved_quantity"] = approval.ApprovedQuantity?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+                metadata["approved_stop_loss"] = approval.ApprovedStop?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            }
+        }
+
+        await auditWriter.WriteAsync(new BrokerAuditEntry(result.ExecutionId, result.Operation, result.Status.ToString(), mode == BrokerExecutionMode.Live ? BrokerPermissionNames.ExecuteLive : BrokerPermissionNames.ExecuteSimulation, mode, context.ActorId, context.TenantId, context.OrganizationId, request.ConnectorId, request.AccountId, request.ExecutionSessionId, request.TradingPlanId, context.CorrelationId, clock.UtcNow, metadata), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task WriteCloseAuditAsync(BrokerExecutionContext context, IBrokerConnector connector, BrokerPositionCloseRequest request, BrokerPositionCloseResult result, CancellationToken cancellationToken)
