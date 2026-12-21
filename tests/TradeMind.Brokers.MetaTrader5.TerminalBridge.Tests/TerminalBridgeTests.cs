@@ -118,6 +118,74 @@ public sealed class TerminalBridgeTests
     }
 
     [Fact]
+    public async Task Demo_market_write_is_refused_when_the_agent_cannot_transmit_stops()
+    {
+        await using var factory = new TerminalBridgeFactory(enableWriteTests: true);
+        using var client = factory.CreateClient();
+        await RegisterLegacyDemoAgentAsync(client);
+        var fields = new Dictionary<string, string>
+        {
+            ["mode"] = "Demo",
+            ["demo_confirmation"] = "true",
+            ["risk_approved"] = "true",
+            ["trading_plan_valid"] = "true",
+            ["execution_session_valid"] = "true",
+            ["permission"] = "true",
+            ["capability"] = "true",
+            ["heartbeat_valid"] = "true",
+            ["account_id"] = "demo-account",
+            ["client_order_id"] = "legacy-agent-order",
+            ["instrument"] = "EURUSD",
+            ["side"] = "Buy",
+            ["order_type"] = "Market",
+            ["quantity"] = "0.01",
+            ["stop_loss"] = "1.0850",
+            ["time_in_force"] = "Day"
+        };
+
+        var result = await SendSignedAsync<TerminalExecuteResponse>(client, HttpMethod.Post, "/terminal/v1/execute", JsonSerializer.Serialize(new { command = "submit-order", fields }));
+
+        Assert.False(result.Body.Success);
+        Assert.Equal("STOP_LOSS_UNSUPPORTED", result.Body.Code);
+    }
+
+    [Theory]
+    [InlineData(null, null, "STOP_LOSS_REQUIRED")]
+    [InlineData("0", null, "STOP_LOSS_REQUIRED")]
+    [InlineData("1.0850", "-1", "INVALID_STOPS")]
+    public async Task Demo_market_write_without_valid_stops_never_reaches_the_agent(string? stopLoss, string? takeProfit, string expectedCode)
+    {
+        await using var factory = new TerminalBridgeFactory(enableWriteTests: true);
+        using var client = factory.CreateClient();
+        await RegisterDemoAgentAsync(client);
+        var fields = new Dictionary<string, string>
+        {
+            ["mode"] = "Demo",
+            ["demo_confirmation"] = "true",
+            ["risk_approved"] = "true",
+            ["trading_plan_valid"] = "true",
+            ["execution_session_valid"] = "true",
+            ["permission"] = "true",
+            ["capability"] = "true",
+            ["heartbeat_valid"] = "true",
+            ["account_id"] = "demo-account",
+            ["client_order_id"] = "no-stop-order",
+            ["instrument"] = "EURUSD",
+            ["side"] = "Buy",
+            ["order_type"] = "Market",
+            ["quantity"] = "0.01",
+            ["time_in_force"] = "Day"
+        };
+        if (stopLoss is not null) fields["stop_loss"] = stopLoss;
+        if (takeProfit is not null) fields["take_profit"] = takeProfit;
+
+        var result = await SendSignedAsync<TerminalExecuteResponse>(client, HttpMethod.Post, "/terminal/v1/execute", JsonSerializer.Serialize(new { command = "submit-order", fields }));
+
+        Assert.False(result.Body.Success);
+        Assert.Equal(expectedCode, result.Body.Code);
+    }
+
+    [Fact]
     public async Task Demo_market_write_requires_the_explicit_gate_and_round_trips_to_the_agent()
     {
         await using var factory = new TerminalBridgeFactory(enableWriteTests: true);
@@ -140,6 +208,8 @@ public sealed class TerminalBridgeTests
             ["side"] = "Buy",
             ["order_type"] = "Market",
             ["quantity"] = "0.01",
+            ["stop_loss"] = "1.0850",
+            ["take_profit"] = "1.1150",
             ["time_in_force"] = "Day"
         };
         var executeTask = SendSignedAsync<TerminalExecuteResponse>(client, HttpMethod.Post, "/terminal/v1/execute", JsonSerializer.Serialize(new { command = "submit-order", fields }));
@@ -224,7 +294,13 @@ public sealed class TerminalBridgeTests
 
     private static async Task RegisterDemoAgentAsync(HttpClient client)
     {
-        var response = await PostAgentAsync(client, "/terminal/v1/agent/poll", new AgentPollRequest("1.0", "MT5", 6090, "x64", true, "Demo", true, false, "demo-account", ["account.read", "instrument.read", "orders.read", "positions.read"]));
+        var response = await PostAgentAsync(client, "/terminal/v1/agent/poll", new AgentPollRequest("1.0", "MT5", 6090, "x64", true, "Demo", true, false, "demo-account", ["account.read", "instrument.read", "orders.read", "positions.read", "demo.market.write", "demo.market.write.stops"]));
+        Assert.True(response.Success);
+    }
+
+    private static async Task RegisterLegacyDemoAgentAsync(HttpClient client)
+    {
+        var response = await PostAgentAsync(client, "/terminal/v1/agent/poll", new AgentPollRequest("1.0", "MT5", 6090, "x64", true, "Demo", true, false, "demo-account", ["account.read", "instrument.read", "orders.read", "positions.read", "demo.market.write"]));
         Assert.True(response.Success);
     }
 

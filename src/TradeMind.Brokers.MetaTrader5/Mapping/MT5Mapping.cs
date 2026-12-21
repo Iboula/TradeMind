@@ -73,8 +73,8 @@ internal static class MT5CapabilityMapper
         BrokerCapability.ModifyOrders |
         BrokerCapability.CancelOrders |
         BrokerCapability.ClosePositions |
-        // StopLoss and TakeProfit stay unadvertised until the terminal bridge transmits them (spec 001, part 2):
-        // without them the execution validator refuses to open positions through MT5.
+        BrokerCapability.StopLoss |
+        BrokerCapability.TakeProfit |
         BrokerCapability.Reconciliation |
         BrokerCapability.IdempotentClientOrderIds |
         (demoEnabled ? BrokerCapability.DemoTrading : BrokerCapability.None);
@@ -89,6 +89,8 @@ internal static class MT5ErrorMapper
             "ORDER_REJECTED" => BrokerErrorCategory.RejectedByBroker,
             "INVALID_VOLUME" => BrokerErrorCategory.InvalidQuantity,
             "INVALID_STOPS" => BrokerErrorCategory.InvalidStops,
+            "STOP_LOSS_REQUIRED" => BrokerErrorCategory.Validation,
+            "STOP_LOSS_UNSUPPORTED" => BrokerErrorCategory.UnsupportedCapability,
             "MARKET_CLOSED" => BrokerErrorCategory.MarketClosed,
             "INSUFFICIENT_MARGIN" => BrokerErrorCategory.InsufficientMargin,
             "NO_CONNECTION" => BrokerErrorCategory.ConnectorUnavailable,

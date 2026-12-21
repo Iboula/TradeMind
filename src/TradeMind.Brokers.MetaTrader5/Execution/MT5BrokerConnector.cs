@@ -68,8 +68,10 @@ public sealed class MT5BrokerConnector(
         ArgumentNullException.ThrowIfNull(request);
         if (configuration.Mode.Equals(nameof(BrokerExecutionMode.Live), StringComparison.OrdinalIgnoreCase) || configuration.AllowLive)
             return new(null, null, Error("LIVE_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "Live MT5 execution is disabled.", context, request.ExecutionId));
-        if (request.StopLoss is not null || request.TakeProfits.Count > 0)
-            return new(null, null, Error("INVALID_STOPS", BrokerErrorCategory.Validation, "The demo smoke test does not support stop or target parameters.", context, request.ExecutionId));
+        if (request.StopLoss is not { } stopLoss)
+            return new(null, null, Error("STOP_LOSS_REQUIRED", BrokerErrorCategory.Validation, "A stop loss is required to open a position.", context, request.ExecutionId));
+        if (request.TakeProfits.Count > 1)
+            return new(null, null, Error("MULTIPLE_TAKE_PROFITS_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "An MT5 position carries a single take profit.", context, request.ExecutionId));
         var fields = new Dictionary<string, string>
         {
             ["mode"] = configuration.Mode,
@@ -88,6 +90,8 @@ public sealed class MT5BrokerConnector(
             ["capability"] = Descriptor.Capabilities.HasFlag(BrokerCapability.SubmitMarketOrders) ? "true" : "false",
             ["heartbeat_valid"] = "true"
         };
+        fields["stop_loss"] = stopLoss.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (request.TakeProfits.Count == 1) fields["take_profit"] = request.TakeProfits[0].ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (request.RequestedPrice is { } requestedPrice) fields["requested_price"] = requestedPrice.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var response = await SendAsync("SubmitOrder", "submit-order", fields, cancellationToken).ConfigureAwait(false);
         if (!response.Success) return new(null, null, MT5ErrorMapper.FromResponse(response, context, timeProvider.GetUtcNow(), "SubmitOrder"));

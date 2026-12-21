@@ -134,6 +134,96 @@ public sealed class MT5AdapterTests
     }
 
     [Fact]
+    public async Task Submit_order_sends_stop_loss_and_take_profit_to_the_bridge()
+    {
+        var (connector, protocol) = CreateCapturingConnector();
+        await using var _ = connector;
+
+        await connector.SubmitOrderAsync(DemoContext(), Request(connector.Descriptor.ConnectorId, BrokerOrderType.Market, "client-stops", stopLoss: 1.0850m, takeProfits: [1.1150m]), CancellationToken.None);
+
+        Assert.NotNull(protocol.Request);
+        Assert.Equal("submit-order", protocol.Request!.Command);
+        Assert.Equal("1.0850", protocol.Request.Fields["stop_loss"]);
+        Assert.Equal("1.1150", protocol.Request.Fields["take_profit"]);
+    }
+
+    [Fact]
+    public async Task Submit_order_without_take_profit_sends_only_the_stop_loss()
+    {
+        var (connector, protocol) = CreateCapturingConnector();
+        await using var _ = connector;
+
+        await connector.SubmitOrderAsync(DemoContext(), Request(connector.Descriptor.ConnectorId, BrokerOrderType.Market, "client-sl-only", stopLoss: 1.0850m), CancellationToken.None);
+
+        Assert.Equal("1.0850", protocol.Request!.Fields["stop_loss"]);
+        Assert.False(protocol.Request.Fields.ContainsKey("take_profit"));
+    }
+
+    [Fact]
+    public async Task Submit_order_without_stop_loss_never_reaches_the_bridge()
+    {
+        var (connector, protocol) = CreateCapturingConnector();
+        await using var _ = connector;
+
+        var result = await connector.SubmitOrderAsync(DemoContext(), Request(connector.Descriptor.ConnectorId, BrokerOrderType.Market, "client-no-sl", stopLoss: null), CancellationToken.None);
+
+        Assert.Equal("STOP_LOSS_REQUIRED", result.Error?.Code);
+        Assert.NotEqual("submit-order", protocol.Request?.Command);
+    }
+
+    [Fact]
+    public async Task Submit_order_with_several_take_profits_is_rejected()
+    {
+        var (connector, protocol) = CreateCapturingConnector();
+        await using var _ = connector;
+
+        var result = await connector.SubmitOrderAsync(DemoContext(), Request(connector.Descriptor.ConnectorId, BrokerOrderType.Market, "client-two-tp", stopLoss: 1.0850m, takeProfits: [1.11m, 1.12m]), CancellationToken.None);
+
+        Assert.Equal("MULTIPLE_TAKE_PROFITS_UNSUPPORTED", result.Error?.Code);
+        Assert.NotEqual("submit-order", protocol.Request?.Command);
+    }
+
+    [Fact]
+    public void Connector_advertises_stop_loss_and_take_profit()
+    {
+        var (connector, _) = CreateCapturingConnector();
+
+        Assert.True(connector.Descriptor.Capabilities.HasFlag(BrokerCapability.StopLoss));
+        Assert.True(connector.Descriptor.Capabilities.HasFlag(BrokerCapability.TakeProfit));
+    }
+
+    private static BrokerExecutionContext DemoContext() => new(true, "actor-1", "User", "tenant-1", "org-1", [BrokerPermissionNames.ExecuteDemo], "session-1", "corr-1", "demo-confirmation");
+
+    [Theory]
+    [InlineData("INVALID_STOPS", BrokerErrorCategory.InvalidStops)]
+    [InlineData("STOP_LOSS_REQUIRED", BrokerErrorCategory.Validation)]
+    [InlineData("STOP_LOSS_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability)]
+    public async Task Terminal_stop_rejection_is_mapped_and_never_retried(string terminalCode, BrokerErrorCategory expectedCategory)
+    {
+        var (connector, protocol) = CreateCapturingConnector(new CapturingProtocol { SubmitCode = terminalCode });
+        await using var _ = connector;
+
+        var result = await connector.SubmitOrderAsync(DemoContext(), Request(connector.Descriptor.ConnectorId, BrokerOrderType.Market, "client-rejected-stops", stopLoss: 1.0850m), CancellationToken.None);
+
+        Assert.Equal(terminalCode, result.Error?.Code);
+        Assert.Equal(expectedCategory, result.Error!.Category);
+        Assert.False(result.Error.Retryable);
+        Assert.Equal(1, protocol.SubmitCalls);
+    }
+
+    private static (MT5BrokerConnector Connector, CapturingProtocol Protocol) CreateCapturingConnector(CapturingProtocol? capturingProtocol = null)
+    {
+        var options = new MT5Options { Mode = "Demo", AllowDemo = true, AllowLive = false };
+        var protocol = capturingProtocol ?? new CapturingProtocol();
+        var connectionFactory = new MT5ConnectionFactory(options, new TestBridge(), TimeProvider.System, NullLoggerFactory.Instance);
+        var heartbeat = new MT5HeartbeatService(protocol, TimeProvider.System);
+        var connector = new MT5BrokerConnector(
+            Options.Create(options), connectionFactory, protocol, new MT5HealthService(heartbeat), new MT5ReconnectPolicy(options), new MT5RetryPolicy(options),
+            new RecordingTelemetry(), new RecordingMetrics(), TimeProvider.System, NullLogger<MT5BrokerConnector>.Instance);
+        return (connector, protocol);
+    }
+
+    [Fact]
     public async Task Close_position_sends_explicit_demo_safety_guards()
     {
         var options = new MT5Options { Mode = "Demo", AllowDemo = true, AllowLive = false };
@@ -171,6 +261,9 @@ public sealed class MT5AdapterTests
 
         var endpoint = Environment.GetEnvironmentVariable("MT5_BRIDGE_HOST_ENDPOINT");
         var symbol = Environment.GetEnvironmentVariable("MT5_REAL_TEST_SYMBOL");
+        var referencePriceText = Environment.GetEnvironmentVariable("MT5_REAL_DEMO_REFERENCE_PRICE");
+        Assert.True(decimal.TryParse(referencePriceText, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var referencePrice) && referencePrice > 0,
+            "MT5_REAL_DEMO_REFERENCE_PRICE must hold the current ask of the test symbol: every opening order needs a protective stop loss (ADR-0023).");
         if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(symbol)) return;
         Assert.Equal("XAUUSD-VIP", symbol, ignoreCase: true);
 
@@ -242,10 +335,13 @@ public sealed class MT5AdapterTests
         var decisionId = TradingDecisionId.New();
         var riskAssessmentId = RiskAssessmentId.New();
         var plan = ValidTradingPlan(symbol, marketContextId, decisionId, riskAssessmentId, now);
-        var risk = ValidRiskAssessment(symbol, marketContextId, decisionId, riskAssessmentId, now);
+        var stopDistance = Math.Max(instrument.MinimumStopDistance * 3m, decimal.Round(referencePrice * 0.005m, instrument.PricePrecision));
+        var stopLoss = referencePrice - stopDistance;
+        var risk = ValidRiskAssessment(symbol, marketContextId, decisionId, riskAssessmentId, now,
+            new StopDistance(new Price(referencePrice), new Price(stopLoss), stopDistance, instrument.TickSize, stopDistance / instrument.TickSize, MarketDirection.Long));
         var clientOrderId = "tm-demo-smoke-" + Guid.NewGuid().ToString("N");
         var idempotencyKey = "tm-demo-smoke-key-" + Guid.NewGuid().ToString("N");
-        var request = new BrokerOrderRequest(new("demo-execution-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId, clientOrderId, symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity, null, null, null, [], BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.ToString(), risk.AssessmentId.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
+        var request = new BrokerOrderRequest(new("demo-execution-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId, clientOrderId, symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity, null, null, stopLoss, [], BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.ToString(), risk.AssessmentId.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
         var command = new BrokerOrderExecutionCommand(request, plan, risk, BrokerExecutionMode.Demo);
         BrokerPositionId? positionId = null;
         var closed = false;
@@ -279,7 +375,7 @@ public sealed class MT5AdapterTests
 
             var conflictingRequest = new BrokerOrderRequest(
                 new("demo-conflict-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId,
-                clientOrderId + "-conflict", symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity + instrument.QuantityStep, null, null, null, [],
+                clientOrderId + "-conflict", symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity + instrument.QuantityStep, null, null, stopLoss, [],
                 BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.ToString(),
                 risk.AssessmentId.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
             var conflict = await executionService.SubmitOrderAsync(context, new BrokerOrderExecutionCommand(conflictingRequest, plan, risk, BrokerExecutionMode.Demo), CancellationToken.None);
@@ -315,9 +411,9 @@ public sealed class MT5AdapterTests
             TradingPlanStatus.Succeeded, TradingPlanType.ExecutableCandidate, RiskVerdict.Approved, null, [], null, null, [], null, [], [], [], new PreTradeChecklist([]), [], [], [], [], [], [],
             "Validated Demo smoke-test plan.", now.AddMinutes(-1), now, now.AddMinutes(10));
 
-    private static RiskAssessmentResult ValidRiskAssessment(string symbol, MarketContextId contextId, TradingDecisionId decisionId, RiskAssessmentId riskAssessmentId, DateTimeOffset now) =>
+    private static RiskAssessmentResult ValidRiskAssessment(string symbol, MarketContextId contextId, TradingDecisionId decisionId, RiskAssessmentId riskAssessmentId, DateTimeOffset now, StopDistance stopDistance) =>
         new(riskAssessmentId, decisionId, contextId, new(symbol), Timeframe.H1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
-            null, null, null, [], null, null, [], [], [], [], [], [], now.AddMinutes(-1), now);
+            null, stopDistance, null, [], null, null, [], [], [], [], [], [], now.AddMinutes(-1), now);
 
     [Fact]
     public async Task Health_exposes_bridge_protocol_terminal_latency_heartbeat_and_reconnect_data()
@@ -456,9 +552,9 @@ public sealed class MT5AdapterTests
 
     private static BrokerExecutionContext Context() => new(true, "actor-1", "User", "tenant-1", "org-1", [BrokerPermissionNames.ExecuteSimulation], "session-1", "corr-1", "simulation-confirmation");
 
-    private static BrokerOrderRequest Request(BrokerConnectorId connectorId, BrokerOrderType orderType, string clientOrderId, decimal? requestedPrice = null) =>
+    private static BrokerOrderRequest Request(BrokerConnectorId connectorId, BrokerOrderType orderType, string clientOrderId, decimal? requestedPrice = null, decimal? stopLoss = 1.05m, IEnumerable<decimal>? takeProfits = null) =>
         new(new("execution-" + clientOrderId), "session-1", connectorId, new("mt5-demo-account"), clientOrderId, "EURUSD", BrokerOrderSide.Buy,
-            orderType, 1m, requestedPrice, null, null, [], BrokerTimeInForce.Day, null, "key-" + clientOrderId, "corr-1", "tenant-1", "org-1", "actor-1", null, null, null, DateTimeOffset.UtcNow);
+            orderType, 1m, requestedPrice, null, stopLoss, takeProfits ?? [], BrokerTimeInForce.Day, null, "key-" + clientOrderId, "corr-1", "tenant-1", "org-1", "actor-1", null, null, null, DateTimeOffset.UtcNow);
 
     private sealed class TestBridge : IMT5Bridge
     {
@@ -483,11 +579,18 @@ public sealed class MT5AdapterTests
     private sealed class CapturingProtocol : IMT5Protocol
     {
         public MT5Request? Request { get; private set; }
+        public string SubmitCode { get; init; } = "ORDER_REJECTED";
+        public int SubmitCalls { get; private set; }
 
         public Task<MT5Response> ExecuteAsync(IMT5Connection connection, MT5Request request, CancellationToken cancellationToken)
         {
             Request = request;
             if (request.Command == "heartbeat") return Task.FromResult(new MT5Response(true, "HEARTBEAT", "Heartbeat acknowledged"));
+            if (request.Command == "submit-order")
+            {
+                SubmitCalls++;
+                return Task.FromResult(new MT5Response(false, SubmitCode, "Captured without execution"));
+            }
             const string position = "{\"positionId\":\"position-1\",\"accountId\":\"account-1\",\"instrument\":\"XAUUSD-VIP\",\"side\":\"Buy\",\"quantity\":1,\"averagePrice\":2000,\"openedAtUtc\":\"2026-08-13T22:00:00Z\",\"updatedAtUtc\":\"2026-08-13T22:00:00Z\"}";
             const string execution = "{\"executionId\":\"execution-1\",\"orderId\":\"order-1\",\"accountId\":\"account-1\",\"status\":\"Filled\",\"filledQuantity\":1,\"averagePrice\":2000,\"occurredAtUtc\":\"2026-08-13T22:00:01Z\",\"positionId\":\"position-1\"}";
             return Task.FromResult(new MT5Response(true, "POSITION_CLOSED", "Position closed", new Dictionary<string, string> { ["position"] = position, ["execution"] = execution }));

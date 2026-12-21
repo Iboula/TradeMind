@@ -22,8 +22,17 @@ internal sealed class MT5TerminalExecutionSafetyPolicy
             return new(false, "EXECUTION_GUARDS_REQUIRED", "The demo execution guards were not satisfied.");
         }
 
+        if (command.Command == "submit-order")
+        {
+            if (!PositivePrice(command.Fields, "stop_loss")) return new(false, "STOP_LOSS_REQUIRED", "A stop loss is required to open a position.");
+            if (command.Fields.ContainsKey("take_profit") && !PositivePrice(command.Fields, "take_profit")) return new(false, "INVALID_STOPS", "The take profit is not a valid price.");
+        }
+
         return MT5TerminalSafetyDecision.Accept();
     }
+
+    private static bool PositivePrice(IReadOnlyDictionary<string, string> fields, string name) =>
+        fields.TryGetValue(name, out var value) && decimal.TryParse(value, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var price) && price > 0;
 
     private static bool RequiredTrue(IReadOnlyDictionary<string, string> fields, string name) => fields.TryGetValue(name, out var value) && value.Equals("true", StringComparison.OrdinalIgnoreCase);
 }
