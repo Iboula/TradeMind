@@ -68,10 +68,10 @@ public sealed class RiskEngine(
             return Rejected(request, createdAt, eligibility.Code ?? RiskRejectionCode.Unknown, eligibility.Message ?? "The risk assessment request is not eligible.");
         }
 
-        var decision = request.Decision;
-        var entry = decision.Entry!.Price;
-        var stop = decision.Stop!.Price;
-        var direction = decision.Type == TradingDecisionType.LongSetup ? MarketDirection.Long : MarketDirection.Short;
+        var tradeProposal = request.Proposal;
+        var entry = tradeProposal.Entry!.Value;
+        var stop = tradeProposal.Stop!.Value;
+        var direction = tradeProposal.Direction == TradeProposalDirection.Long ? MarketDirection.Long : MarketDirection.Short;
         if ((direction == MarketDirection.Long && stop.Value >= entry.Value)
             || (direction == MarketDirection.Short && stop.Value <= entry.Value))
         {
@@ -208,7 +208,7 @@ public sealed class RiskEngine(
         return Materialize(
             request,
             createdAt,
-            decision.Status == TradingDecisionStatus.PartiallySucceeded ? RiskAssessmentStatus.PartiallySucceeded : RiskAssessmentStatus.Succeeded,
+            tradeProposal.Status == TradeProposalStatus.PartiallyReady ? RiskAssessmentStatus.PartiallySucceeded : RiskAssessmentStatus.Succeeded,
             proposal.Reduced || budget.IsReduced || reduction.Reduced ? RiskVerdict.Reduced : RiskVerdict.Approved,
             budget,
             stopDistance,
@@ -260,7 +260,7 @@ public sealed class RiskEngine(
         MarketDirection direction,
         ICollection<RiskWarning> warnings)
     {
-        var targets = request.Decision.Targets
+        var targets = request.Proposal.Targets
             .OrderBy(target => target.Price.Value)
             .ThenBy(target => target.Ordinal)
             .ToArray();
@@ -346,8 +346,7 @@ public sealed class RiskEngine(
         RiskRejectionCode code,
         string message)
     {
-        var status = request.Decision.Type == TradingDecisionType.InsufficientData
-            || request.Decision.Status == TradingDecisionStatus.InsufficientData
+        var status = request.Proposal.InsufficientData
             ? RiskAssessmentStatus.InsufficientData
             : RiskAssessmentStatus.Rejected;
         var verdict = status == RiskAssessmentStatus.InsufficientData
@@ -418,9 +417,9 @@ public sealed class RiskEngine(
         return new RiskAssessmentResult(
             request.AssessmentId,
             request.DecisionId,
-            decision.MarketContextId,
+            new MarketContextId(request.Proposal.ContextId),
             request.Instrument.Instrument,
-            decision.Timeframe,
+            request.Proposal.Timeframe,
             request.Strategy,
             status,
             verdict,
@@ -431,8 +430,8 @@ public sealed class RiskEngine(
             drawdown,
             exposure,
             Truncate(constraints, _options.MaximumConstraints),
-            TruncateCriticalRisks(decision.Risks, _options.MaximumRisks),
-            Truncate(decision.Traces, _options.MaximumTraces),
+            TruncateCriticalRisks(decision?.Risks ?? [], _options.MaximumRisks),
+            Truncate(decision?.Traces ?? [], _options.MaximumTraces),
             limitations.Take(_options.MaximumLimitations).ToArray(),
             warnings.Take(_options.MaximumWarnings).ToArray(),
             errors,

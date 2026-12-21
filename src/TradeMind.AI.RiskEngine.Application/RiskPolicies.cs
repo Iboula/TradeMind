@@ -42,51 +42,58 @@ public sealed class DefaultRiskEligibilityPolicy(
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         var decision = request.Decision;
+        var proposal = request.Proposal;
 
         if (request.Version != RiskAssessmentRequest.CurrentVersion)
         {
             return Reject(RiskRejectionCode.UnsupportedRequestVersion, "The risk assessment request version is not supported.");
         }
 
-        if (decision.SchemaVersion != TradingDecisionResult.CurrentSchemaVersion)
+        // Checks specific to an AI decision. Every other rule below reads only the neutral proposal (spec 003).
+        if (decision is not null && decision.SchemaVersion != TradingDecisionResult.CurrentSchemaVersion)
         {
             return Reject(RiskRejectionCode.UnsupportedDecisionVersion, "The trading decision schema version is not supported.");
         }
 
-        if (decision.DecisionId != request.DecisionId)
+        if (decision is not null && decision.DecisionId != request.DecisionId)
         {
             return Reject(RiskRejectionCode.DecisionMismatch, "The request decision id does not match the supplied decision.");
         }
 
-        if (decision.Status is not (TradingDecisionStatus.Succeeded or TradingDecisionStatus.PartiallySucceeded))
+        if (proposal.ProposalId != request.DecisionId.Value)
         {
-            return Reject(RiskRejectionCode.DecisionStatusNotEligible, "The trading decision status cannot produce a risk assessment.");
+            return Reject(RiskRejectionCode.DecisionMismatch, "The request id does not match the supplied proposal.");
         }
 
-        if (decision.Type is not (TradingDecisionType.LongSetup or TradingDecisionType.ShortSetup))
+        if (proposal.Status is not (TradeProposalStatus.Ready or TradeProposalStatus.PartiallyReady))
+        {
+            return Reject(RiskRejectionCode.DecisionStatusNotEligible, "The trade proposal status cannot produce a risk assessment.");
+        }
+
+        if (proposal.Direction is not (TradeProposalDirection.Long or TradeProposalDirection.Short))
         {
             return Reject(RiskRejectionCode.DecisionNotDirectional, "Only a directional setup can produce position sizing.");
         }
 
-        if (decision.Entry is null)
+        if (proposal.Entry is null)
         {
-            return Reject(RiskRejectionCode.InvalidStop, "A directional decision must contain an explicit entry.");
+            return Reject(RiskRejectionCode.InvalidStop, "A directional proposal must contain an explicit entry.");
         }
 
-        if (decision.Stop is null)
+        if (proposal.Stop is null)
         {
-            return Reject(RiskRejectionCode.InvalidStop, "A directional decision must contain an explicit stop.");
+            return Reject(RiskRejectionCode.InvalidStop, "A directional proposal must contain an explicit stop.");
         }
 
-        if (decision.Instrument != request.Instrument.Instrument)
+        if (proposal.Instrument != request.Instrument.Instrument)
         {
-            return Reject(RiskRejectionCode.InstrumentMismatch, "The decision instrument does not match the risk specification.");
+            return Reject(RiskRejectionCode.InstrumentMismatch, "The proposal instrument does not match the risk specification.");
         }
 
-        if (decision.Timeframe.Code != decision.Entry.Timeframe.Code
-            || decision.Timeframe.Code != decision.Stop.Timeframe.Code)
+        if (proposal.Timeframe.Code != proposal.EntryTimeframe.Code
+            || proposal.Timeframe.Code != proposal.StopTimeframe.Code)
         {
-            return Reject(RiskRejectionCode.TimeframeMismatch, "Decision levels must use the decision timeframe.");
+            return Reject(RiskRejectionCode.TimeframeMismatch, "Proposal levels must use the proposal timeframe.");
         }
 
         if (request.RiskProfile.AccountCurrency != request.Account.Currency

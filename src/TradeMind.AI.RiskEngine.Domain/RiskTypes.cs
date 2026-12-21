@@ -457,6 +457,7 @@ public sealed record RiskAssessmentRequest
         AssessmentId = assessmentId;
         DecisionId = decisionId;
         Decision = decision;
+        Proposal = TradeProposalAdapters.FromDecision(decision);
         RiskProfile = riskProfile;
         Account = account;
         Instrument = instrument;
@@ -490,10 +491,55 @@ public sealed record RiskAssessmentRequest
     {
     }
 
+    /// <summary>Sizes a neutral proposal (spec 003). The proposal id is reported as the decision id of the assessment.</summary>
+    public RiskAssessmentRequest(
+        RiskAssessmentId assessmentId,
+        TradeProposal proposal,
+        RiskProfile riskProfile,
+        AccountRiskContext account,
+        InstrumentRiskSpecification instrument,
+        PortfolioRiskContext? portfolio = null,
+        RiskStrategy strategy = RiskStrategy.Conservative,
+        TimeSpan? timeout = null,
+        int version = CurrentVersion)
+    {
+        ArgumentNullException.ThrowIfNull(assessmentId);
+        ArgumentNullException.ThrowIfNull(proposal);
+        ArgumentNullException.ThrowIfNull(riskProfile);
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(instrument);
+        if (version <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(version));
+        }
+
+        if (timeout is { } value && value <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        }
+
+        AssessmentId = assessmentId;
+        DecisionId = new TradingDecisionId(proposal.ProposalId);
+        Decision = null;
+        Proposal = proposal;
+        RiskProfile = riskProfile;
+        Account = account;
+        Instrument = instrument;
+        Portfolio = portfolio;
+        Strategy = strategy;
+        Timeout = timeout;
+        Version = version;
+    }
+
     public int Version { get; }
     public RiskAssessmentId AssessmentId { get; }
     public TradingDecisionId DecisionId { get; }
-    public TradingDecisionResult Decision { get; }
+
+    /// <summary>The AI decision behind the proposal, if any. Only its risk annotations and traces are copied to the result.</summary>
+    public TradingDecisionResult? Decision { get; }
+
+    /// <summary>The only input the sizing rules read.</summary>
+    public TradeProposal Proposal { get; }
     public RiskProfile RiskProfile { get; }
     public AccountRiskContext Account { get; }
     public InstrumentRiskSpecification Instrument { get; }
