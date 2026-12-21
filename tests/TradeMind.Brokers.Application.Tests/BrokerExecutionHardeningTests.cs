@@ -151,7 +151,7 @@ public sealed class BrokerExecutionHardeningTests
     private static BrokerOrderExecutionCommand Command(string tenant, string? clientOrderId = null) =>
         new(new BrokerOrderRequest(
             new("execution-" + tenant + "-" + (clientOrderId ?? "one")), "session-" + tenant, new("simulation"), new("account"), clientOrderId ?? "same-client",
-            "EURUSD", BrokerOrderSide.Buy, BrokerOrderType.Market, 1m, null, null, null, [], BrokerTimeInForce.Day, null, "same-key",
+            "EURUSD", BrokerOrderSide.Buy, BrokerOrderType.Limit, 1m, 1.1m, null, 1.09m, [], BrokerTimeInForce.Day, null, "same-key",
             "correlation-" + tenant, tenant, "org", "actor", null, null, null, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)), null, null, BrokerExecutionMode.Simulation);
 
     private sealed class FixedClock : IBrokerClock { public DateTimeOffset UtcNow => new(2026, 1, 1, 0, 0, 1, TimeSpan.Zero); }
@@ -172,8 +172,8 @@ public sealed class BrokerExecutionHardeningTests
         private readonly Dictionary<string, BrokerOrder> orders = new(StringComparer.Ordinal);
         private readonly Dictionary<string, BrokerPosition> positions = new(StringComparer.Ordinal);
         public BrokerConnectorDescriptor Descriptor { get; } = new(new("simulation"), new("simulation"), "Deterministic simulation", "1", BrokerEnvironment.Test, BrokerExecutionMode.Simulation,
-            BrokerCapability.ReadAccounts | BrokerCapability.ReadInstruments | BrokerCapability.ReadOrders | BrokerCapability.ReadPositions | BrokerCapability.SubmitMarketOrders | BrokerCapability.ClosePositions | BrokerCapability.Reconciliation,
-            [BrokerAssetClass.Forex], [BrokerOrderType.Market], supportsReconciliation: true);
+            BrokerCapability.ReadAccounts | BrokerCapability.ReadInstruments | BrokerCapability.ReadOrders | BrokerCapability.ReadPositions | BrokerCapability.SubmitMarketOrders | BrokerCapability.SubmitLimitOrders | BrokerCapability.StopLoss | BrokerCapability.ClosePositions | BrokerCapability.Reconciliation,
+            [BrokerAssetClass.Forex], [BrokerOrderType.Market, BrokerOrderType.Limit], supportsReconciliation: true);
         public bool TimeoutAfterPersist { get; init; }
         public bool CleanupFails { get; init; }
         public int SubmitCalls => Volatile.Read(ref submitCalls);
@@ -184,7 +184,7 @@ public sealed class BrokerExecutionHardeningTests
 
         public Task<BrokerHealthResult> GetHealthAsync(BrokerExecutionContext context, CancellationToken cancellationToken) => Task.FromResult(new BrokerHealthResult(new(Descriptor.ConnectorId, BrokerHealthStatus.Healthy, "ok", DateTimeOffset.UnixEpoch, TimeSpan.Zero), null));
         public Task<IReadOnlyList<BrokerAccount>> GetAccountsAsync(BrokerExecutionContext context, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<BrokerAccount>>([new(new("account"), Descriptor.ConnectorId, "account", "Simulation", "USD", BrokerAccountType.Demo, BrokerEnvironment.Test, 1000, 1000, 0, 1000, null, 100, true, false, BrokerAccountStatus.Active, DateTimeOffset.UnixEpoch)]);
-        public Task<BrokerInstrumentSpecification?> GetInstrumentAsync(BrokerExecutionContext context, BrokerInstrumentQuery query, CancellationToken cancellationToken) => Task.FromResult<BrokerInstrumentSpecification?>(new("EURUSD", "EURUSD", BrokerAssetClass.Forex, "EUR", "USD", 5, 2, 0.00001m, 1m, 100000m, 0.01m, 100m, 0.01m, 0m, [], BrokerMarketStatus.Open, [BrokerOrderType.Market], DateTimeOffset.UnixEpoch));
+        public Task<BrokerInstrumentSpecification?> GetInstrumentAsync(BrokerExecutionContext context, BrokerInstrumentQuery query, CancellationToken cancellationToken) => Task.FromResult<BrokerInstrumentSpecification?>(new("EURUSD", "EURUSD", BrokerAssetClass.Forex, "EUR", "USD", 5, 2, 0.00001m, 1m, 100000m, 0.01m, 100m, 0.01m, 0m, [], BrokerMarketStatus.Open, [BrokerOrderType.Market, BrokerOrderType.Limit], DateTimeOffset.UnixEpoch));
         public async Task<BrokerOrderSubmissionResult> SubmitOrderAsync(BrokerExecutionContext context, BrokerOrderRequest request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref submitCalls);

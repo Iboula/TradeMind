@@ -120,7 +120,7 @@ public sealed class BrokerApplicationTests
     }
 
     private static BrokerExecutionContext Context(string permission, string? confirmation = null, string tenant = "tenant") => new(true, "actor", "User", tenant, "org", [permission], "session", "corr", confirmation);
-    private static BrokerOrderExecutionCommand Command(string clientOrderId = "client") => new(new BrokerOrderRequest(new("exec-1"), "session", new("simulation"), new("account"), clientOrderId, "EURUSD", BrokerOrderSide.Buy, BrokerOrderType.Market, 1, null, null, null, [], BrokerTimeInForce.Day, null, "same-key", "corr", "tenant", "org", "actor", null, null, null, DateTimeOffset.UtcNow), null, null);
+    private static BrokerOrderExecutionCommand Command(string clientOrderId = "client") => new(new BrokerOrderRequest(new("exec-1"), "session", new("simulation"), new("account"), clientOrderId, "EURUSD", BrokerOrderSide.Buy, BrokerOrderType.Limit, 1, 1.1m, null, 1.09m, [], BrokerTimeInForce.Day, null, "same-key", "corr", "tenant", "org", "actor", null, null, null, DateTimeOffset.UtcNow), null, null);
 
     private sealed class FixedClock : IBrokerClock { public DateTimeOffset UtcNow => new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero); }
     private sealed class RecordingAudit : IBrokerAuditWriter { public Task WriteAsync(BrokerAuditEntry entry, CancellationToken cancellationToken) => Task.CompletedTask; }
@@ -132,14 +132,14 @@ public sealed class BrokerApplicationTests
     {
         public FakeConnector(string id)
         {
-            Descriptor = new BrokerConnectorDescriptor(new(id), new("test"), "Test", "1", BrokerEnvironment.Test, BrokerExecutionMode.Simulation, BrokerCapability.ReadAccounts | BrokerCapability.ReadInstruments | BrokerCapability.SubmitMarketOrders, [BrokerAssetClass.Forex], [BrokerOrderType.Market]);
+            Descriptor = new BrokerConnectorDescriptor(new(id), new("test"), "Test", "1", BrokerEnvironment.Test, BrokerExecutionMode.Simulation, BrokerCapability.ReadAccounts | BrokerCapability.ReadInstruments | BrokerCapability.SubmitMarketOrders | BrokerCapability.SubmitLimitOrders | BrokerCapability.StopLoss, [BrokerAssetClass.Forex], [BrokerOrderType.Market, BrokerOrderType.Limit]);
         }
         public BrokerConnectorDescriptor Descriptor { get; }
         public int SubmitCalls { get; private set; }
         public bool Cancel { get; init; }
         public Task<BrokerHealthResult> GetHealthAsync(BrokerExecutionContext context, CancellationToken cancellationToken) => Task.FromResult(new BrokerHealthResult(new BrokerHealth(Descriptor.ConnectorId, BrokerHealthStatus.Healthy, "ok", DateTimeOffset.UtcNow, TimeSpan.Zero), null));
         public Task<IReadOnlyList<BrokerAccount>> GetAccountsAsync(BrokerExecutionContext context, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<BrokerAccount>>([new BrokerAccount(new("account"), Descriptor.ConnectorId, "external", "Test", "USD", BrokerAccountType.Demo, BrokerEnvironment.Test, 1000, 1000, 0, 1000, null, 100, true, false, BrokerAccountStatus.Active, DateTimeOffset.UtcNow)]);
-        public Task<BrokerInstrumentSpecification?> GetInstrumentAsync(BrokerExecutionContext context, BrokerInstrumentQuery query, CancellationToken cancellationToken) => Task.FromResult<BrokerInstrumentSpecification?>(new BrokerInstrumentSpecification("EURUSD", "EURUSD", BrokerAssetClass.Forex, "EUR", "USD", 5, 2, 0.01m, 1, 100000, 0.01m, 100, 0.01m, 0, [], BrokerMarketStatus.Open, [BrokerOrderType.Market], DateTimeOffset.UtcNow));
+        public Task<BrokerInstrumentSpecification?> GetInstrumentAsync(BrokerExecutionContext context, BrokerInstrumentQuery query, CancellationToken cancellationToken) => Task.FromResult<BrokerInstrumentSpecification?>(new BrokerInstrumentSpecification("EURUSD", "EURUSD", BrokerAssetClass.Forex, "EUR", "USD", 5, 2, 0.01m, 1, 100000, 0.01m, 100, 0.01m, 0, [], BrokerMarketStatus.Open, [BrokerOrderType.Market, BrokerOrderType.Limit], DateTimeOffset.UtcNow));
         public Task<BrokerOrderSubmissionResult> SubmitOrderAsync(BrokerExecutionContext context, BrokerOrderRequest request, CancellationToken cancellationToken)
         {
             SubmitCalls++;

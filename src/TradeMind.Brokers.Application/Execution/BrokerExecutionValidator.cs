@@ -34,6 +34,7 @@ public sealed class BrokerExecutionValidator(
         if (request.ConnectorId != connector.Descriptor.ConnectorId) return Reject("CONNECTOR_MISMATCH", BrokerErrorCategory.Validation, "The connector does not match the request.", context, request);
         if (connector.Descriptor.Mode != command.RequestedMode) return Reject("MODE_MISMATCH", BrokerErrorCategory.Validation, "The requested execution mode is not supported by this connector.", context, request);
         if (request.Quantity > options.Value.MaximumOrderQuantity) return Reject("MAXIMUM_QUANTITY", BrokerErrorCategory.InvalidQuantity, "The requested quantity exceeds the configured limit.", context, request);
+        if (request.StopLoss is null) return Reject("STOP_LOSS_REQUIRED", BrokerErrorCategory.Validation, "A stop loss is required to open a position.", context, request);
         if (command.RequestedMode == BrokerExecutionMode.Live && !connector.Descriptor.SupportsLive) return Reject("LIVE_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The connector does not support live trading.", context, request);
         if (command.RequestedMode == BrokerExecutionMode.Demo && !connector.Descriptor.SupportsDemo) return Reject("DEMO_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The connector does not support demo trading.", context, request);
 
@@ -59,6 +60,8 @@ public sealed class BrokerExecutionValidator(
         if (instrument.MarketStatus != BrokerMarketStatus.Open) return Reject("MARKET_CLOSED", BrokerErrorCategory.MarketClosed, "The market is not open.", context, request);
         if (!instrument.SupportedOrderTypes.Contains(request.OrderType)) return Reject("ORDER_TYPE_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The order type is not supported by the instrument.", context, request);
         if (!instrument.IsQuantityValid(request.Quantity)) return Reject("INVALID_QUANTITY", BrokerErrorCategory.InvalidQuantity, "The quantity does not satisfy the instrument rules.", context, request);
+        var stopLossRejection = ValidateStopLoss(command, request, instrument, context);
+        if (stopLossRejection is not null) return stopLossRejection;
         var capability = request.OrderType switch
         {
             BrokerOrderType.Market => BrokerCapability.SubmitMarketOrders,
@@ -110,6 +113,25 @@ public sealed class BrokerExecutionValidator(
 
         return BrokerEligibilityResult.Success();
     }
+
+    private BrokerEligibilityResult? ValidateStopLoss(BrokerOrderExecutionCommand command, BrokerOrderRequest request, BrokerInstrumentSpecification instrument, BrokerExecutionContext context)
+    {
+        var stopLoss = request.StopLoss!.Value;
+        var reference = ResolveReferencePrice(command, request);
+        if (reference is not { } referencePrice) return Reject("REFERENCE_PRICE_UNAVAILABLE", BrokerErrorCategory.Validation, "No reference price is available to validate the stop loss.", context, request);
+        var wrongSide = request.Side == BrokerOrderSide.Buy ? stopLoss >= referencePrice : stopLoss <= referencePrice;
+        if (wrongSide) return Reject("STOP_LOSS_WRONG_SIDE", BrokerErrorCategory.Validation, "The stop loss is on the wrong side of the reference price.", context, request);
+        if (Math.Abs(referencePrice - stopLoss) < instrument.MinimumStopDistance) return Reject("STOP_LOSS_TOO_CLOSE", BrokerErrorCategory.Validation, "The stop loss is closer than the broker minimum stop distance.", context, request);
+        return null;
+    }
+
+    // Market orders have no requested price; until a broker quote contract exists, the entry approved by the risk engine is the reference.
+    private static decimal? ResolveReferencePrice(BrokerOrderExecutionCommand command, BrokerOrderRequest request) => request.OrderType switch
+    {
+        BrokerOrderType.Limit => request.RequestedPrice,
+        BrokerOrderType.Stop or BrokerOrderType.StopLimit => request.StopPrice,
+        _ => command.RiskAssessment?.StopDistance?.Entry.Value
+    };
 
     private BrokerEligibilityResult Reject(string code, BrokerErrorCategory category, string message, BrokerExecutionContext context, BrokerOrderRequest request) =>
         BrokerEligibilityResult.Reject(new BrokerError(code, category, message, false, false, null, new BrokerTraceReference(context.CorrelationId, null, request.ExecutionSessionId), clock.UtcNow));
