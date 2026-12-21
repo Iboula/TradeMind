@@ -341,6 +341,7 @@ public sealed class MT5AdapterTests
             new StopDistance(new Price(referencePrice), new Price(stopLoss), stopDistance, instrument.TickSize, stopDistance / instrument.TickSize, MarketDirection.Long),
             new PositionSizeProposal(quantity, quantity, quantity, new Money(stopDistance / instrument.TickSize * instrument.TickValue, new CurrencyCode(account.Currency)),
                 new Money(stopDistance / instrument.TickSize * instrument.TickValue * quantity, new CurrencyCode(account.Currency)), null, instrument.QuantityStep, instrument.MinimumQuantity, instrument.MaximumQuantity, false));
+        Assert.NotNull(await provider.GetRequiredService<IRiskApprovalRegistrar>().RegisterAsync("demo-tenant", plan, risk, CancellationToken.None));
         var clientOrderId = "tm-demo-smoke-" + Guid.NewGuid().ToString("N");
         var idempotencyKey = "tm-demo-smoke-key-" + Guid.NewGuid().ToString("N");
         var request = new BrokerOrderRequest(new("demo-execution-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId, clientOrderId, symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity, null, null, stopLoss, [], BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.Value.ToString(), risk.AssessmentId.Value.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);

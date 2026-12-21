@@ -1,6 +1,6 @@
 # Spec 002 — L'ordre envoyé correspond à l'approbation de risque
 
-- **Statut :** partie 1 (S1, S2, S3, S6 dans le validateur) implémentée ; partie 2 (persistance, usage unique, audit : S4, S5, S7) à venir
+- **Statut :** parties 1 (S1, S2, S3, S6) et 2 (S4, S5, S7 : persistance, usage unique, audit) implémentées
 - **Epic :** E3 — Sécuriser la chaîne d'exécution
 - **Stories :** US-3.2, US-3.3
 - **Exigences :** FR-09, FR-10, NFR-03

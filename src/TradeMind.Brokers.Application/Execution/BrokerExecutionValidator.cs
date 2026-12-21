@@ -13,7 +13,8 @@ public sealed class BrokerExecutionValidator(
     IBrokerAuthorizationPolicy authorizationPolicy,
     IBrokerClock clock,
     IOptions<BrokerOptions> options,
-    ILiveTradingSafetyGate? liveSafetyGate = null)
+    ILiveTradingSafetyGate? liveSafetyGate = null,
+    IRiskApprovalStore? approvalStore = null)
 {
     public async Task<BrokerEligibilityResult> ValidateAsync(
         BrokerExecutionContext context,
@@ -39,16 +40,25 @@ public sealed class BrokerExecutionValidator(
         if (command.RequestedMode == BrokerExecutionMode.Live && !connector.Descriptor.SupportsLive) return Reject("LIVE_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The connector does not support live trading.", context, request);
         if (command.RequestedMode == BrokerExecutionMode.Demo && !connector.Descriptor.SupportsDemo) return Reject("DEMO_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The connector does not support demo trading.", context, request);
 
+        RiskApproval? approval = null;
         if (options.Value.RequireTradingPlanAndRiskApproval)
         {
-            if (command.TradingPlan is null || command.RiskAssessment is null) return Reject("PLAN_AND_RISK_REQUIRED", BrokerErrorCategory.Validation, "An approved trading plan and risk assessment are required.", context, request);
-            if (command.TradingPlan.Status is not (TradingPlanStatus.Succeeded or TradingPlanStatus.PartiallySucceeded) || command.TradingPlan.Type != TradingPlanType.ExecutableCandidate)
-                return Reject("PLAN_NOT_ELIGIBLE", BrokerErrorCategory.Validation, "The trading plan is not eligible for broker execution.", context, request);
-            if (command.TradingPlan.ExpiresAtUtc <= clock.UtcNow) return Reject("PLAN_EXPIRED", BrokerErrorCategory.Validation, "The trading plan has expired.", context, request);
-            if (command.RiskAssessment.Status is not (RiskAssessmentStatus.Succeeded or RiskAssessmentStatus.PartiallySucceeded) || command.RiskAssessment.Verdict is not (RiskVerdict.Approved or RiskVerdict.Reduced))
-                return Reject("RISK_NOT_APPROVED", BrokerErrorCategory.Authorization, "The risk assessment is not approved for execution.", context, request);
-            if (!string.Equals(command.TradingPlan.Instrument.Symbol, request.Instrument, StringComparison.OrdinalIgnoreCase)) return Reject("INSTRUMENT_MISMATCH", BrokerErrorCategory.Validation, "The request instrument does not match the trading plan.", context, request);
-            var approvalRejection = ValidateRiskApproval(command.TradingPlan, command.RiskAssessment, request, context);
+            // Spec 002: the approval is reloaded from the store by id; plan and risk objects supplied by the caller are ignored.
+            if (!Guid.TryParse(request.TradingPlanId, out var planId) || !Guid.TryParse(request.RiskAssessmentId, out var riskAssessmentId))
+                return Reject("PLAN_AND_RISK_REQUIRED", BrokerErrorCategory.Validation, "An approved trading plan and risk assessment are required.", context, request);
+            if (approvalStore is null) return Reject("RISK_APPROVAL_STORE_UNAVAILABLE", BrokerErrorCategory.ConnectorUnavailable, "Risk approvals cannot be verified.", context, request);
+            approval = await approvalStore.FindAsync(context.TenantId ?? string.Empty, riskAssessmentId, cancellationToken).ConfigureAwait(false);
+            if (approval is null) return Reject("RISK_APPROVAL_NOT_FOUND", BrokerErrorCategory.Authorization, "No stored risk approval matches the order.", context, request);
+            if (!approval.IsIntact()) return Reject("RISK_APPROVAL_TAMPERED", BrokerErrorCategory.Authorization, "The stored risk approval no longer matches its content hash.", context, request);
+            if (approval.PlanId != planId || approval.PlanRiskAssessmentId != approval.RiskAssessmentId || approval.PlanDecisionId != approval.RiskDecisionId)
+                return Reject("RISK_APPROVAL_MISMATCH", BrokerErrorCategory.Authorization, "The risk assessment does not belong to the trading plan and order.", context, request);
+            if (approval.ConsumedBy is not null && !string.Equals(approval.ConsumedBy, RiskApproval.ConsumerKey(request), StringComparison.Ordinal))
+                return Reject("RISK_APPROVAL_ALREADY_USED", BrokerErrorCategory.Authorization, "The risk approval was already used by another order.", context, request);
+            if (!approval.IsPlanExecutable) return Reject("PLAN_NOT_ELIGIBLE", BrokerErrorCategory.Validation, "The trading plan is not eligible for broker execution.", context, request);
+            if (approval.PlanExpiresAtUtc <= clock.UtcNow) return Reject("PLAN_EXPIRED", BrokerErrorCategory.Validation, "The trading plan has expired.", context, request);
+            if (!approval.IsRiskApproved) return Reject("RISK_NOT_APPROVED", BrokerErrorCategory.Authorization, "The risk assessment is not approved for execution.", context, request);
+            if (!string.Equals(approval.PlanInstrument, request.Instrument, StringComparison.OrdinalIgnoreCase)) return Reject("INSTRUMENT_MISMATCH", BrokerErrorCategory.Validation, "The request instrument does not match the trading plan.", context, request);
+            var approvalRejection = ValidateRiskApproval(approval, request, context);
             if (approvalRejection is not null) return approvalRejection;
         }
 
@@ -63,7 +73,7 @@ public sealed class BrokerExecutionValidator(
         if (instrument.MarketStatus != BrokerMarketStatus.Open) return Reject("MARKET_CLOSED", BrokerErrorCategory.MarketClosed, "The market is not open.", context, request);
         if (!instrument.SupportedOrderTypes.Contains(request.OrderType)) return Reject("ORDER_TYPE_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The order type is not supported by the instrument.", context, request);
         if (!instrument.IsQuantityValid(request.Quantity)) return Reject("INVALID_QUANTITY", BrokerErrorCategory.InvalidQuantity, "The quantity does not satisfy the instrument rules.", context, request);
-        var stopLossRejection = ValidateStopLoss(command, request, instrument, context);
+        var stopLossRejection = ValidateStopLoss(command, approval, request, instrument, context);
         if (stopLossRejection is not null) return stopLossRejection;
         var capability = request.OrderType switch
         {
@@ -91,8 +101,8 @@ public sealed class BrokerExecutionValidator(
                 account.Environment == BrokerEnvironment.Production,
                 tenantAuthorized: true,
                 actorAuthorized: context.HasPermission(BrokerPermissionNames.ExecuteLive),
-                command.RiskAssessment?.Status is RiskAssessmentStatus.Succeeded or RiskAssessmentStatus.PartiallySucceeded && command.RiskAssessment.Verdict is RiskVerdict.Approved or RiskVerdict.Reduced,
-                command.TradingPlan?.Status is TradingPlanStatus.Succeeded or TradingPlanStatus.PartiallySucceeded && command.TradingPlan.Type == TradingPlanType.ExecutableCandidate,
+                approval?.IsRiskApproved == true,
+                approval?.IsPlanExecutable == true,
                 workspaceClear: false,
                 reconciliationClean: false,
                 hasOrphanPositions: true,
@@ -118,40 +128,27 @@ public sealed class BrokerExecutionValidator(
     }
 
     // Spec 002: the order may only carry what the risk engine approved, never more.
-    private BrokerEligibilityResult? ValidateRiskApproval(TradingPlanResult plan, RiskAssessmentResult risk, BrokerOrderRequest request, BrokerExecutionContext context)
+    private BrokerEligibilityResult? ValidateRiskApproval(RiskApproval approval, BrokerOrderRequest request, BrokerExecutionContext context)
     {
-        if (!MatchesId(request.TradingPlanId, plan.PlanId.Value)) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order does not reference the trading plan supplied (field: tradingPlanId).", context, request);
-        if (!MatchesId(request.RiskAssessmentId, risk.AssessmentId.Value) || plan.RiskAssessmentId != risk.AssessmentId || plan.DecisionId != risk.DecisionId)
-            return Reject("RISK_APPROVAL_MISMATCH", BrokerErrorCategory.Authorization, "The risk assessment does not belong to the trading plan and order.", context, request);
-        if (risk.CompletedAtUtc + TimeSpan.FromSeconds(options.Value.RiskApprovalTtlSeconds) <= clock.UtcNow)
+        if (approval.RiskCompletedAtUtc + TimeSpan.FromSeconds(options.Value.RiskApprovalTtlSeconds) <= clock.UtcNow)
             return Reject("RISK_APPROVAL_EXPIRED", BrokerErrorCategory.Authorization, "The risk approval is older than the allowed validity period.", context, request);
-        if (!string.Equals(risk.Instrument.Symbol, request.Instrument, StringComparison.OrdinalIgnoreCase)) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order differs from the approval (field: instrument).", context, request);
-        var expectedSide = plan.Direction switch
-        {
-            TradingPlanDirection.Long => BrokerOrderSide.Buy,
-            TradingPlanDirection.Short => BrokerOrderSide.Sell,
-            _ => (BrokerOrderSide?)null
-        };
-        if (expectedSide != request.Side) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order differs from the approval (field: side).", context, request);
-        if (risk.PositionSize is null || risk.StopDistance is null || risk.PositionSize.FinalQuantity <= 0)
+        if (!string.Equals(approval.RiskInstrument, request.Instrument, StringComparison.OrdinalIgnoreCase)) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order differs from the approval (field: instrument).", context, request);
+        if (approval.PlanSide != request.Side) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order differs from the approval (field: side).", context, request);
+        if (approval.ApprovedQuantity is not { } approvedQuantity || approvedQuantity <= 0 || approval.ApprovedStop is not { } approvedStop || approval.ApprovedEntry is null)
             return Reject("RISK_APPROVAL_INCOMPLETE", BrokerErrorCategory.Authorization, "The risk approval carries no approved quantity or stop.", context, request);
-        var approvedDirection = risk.StopDistance.Direction == MarketDirection.Long ? BrokerOrderSide.Buy : BrokerOrderSide.Sell;
-        if (approvedDirection != request.Side) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order differs from the approval (field: side).", context, request);
-        if (request.Quantity > risk.PositionSize.FinalQuantity)
+        if (approval.StopSide != request.Side) return Reject("PLAN_MISMATCH", BrokerErrorCategory.Validation, "The order differs from the approval (field: side).", context, request);
+        if (request.Quantity > approvedQuantity)
             return Reject("QUANTITY_EXCEEDS_RISK_APPROVAL", BrokerErrorCategory.InvalidQuantity, "The quantity exceeds the quantity approved by the risk engine.", context, request);
-        var approvedStop = risk.StopDistance.Stop.Value;
         var stopLoss = request.StopLoss!.Value;
         var widerThanApproved = request.Side == BrokerOrderSide.Buy ? stopLoss < approvedStop : stopLoss > approvedStop;
         if (widerThanApproved) return Reject("STOP_LOSS_MISMATCH", BrokerErrorCategory.Validation, "The stop loss is further away than the stop approved by the risk engine.", context, request);
         return null;
     }
 
-    private static bool MatchesId(string? value, Guid expected) => Guid.TryParse(value, out var parsed) && parsed == expected;
-
-    private BrokerEligibilityResult? ValidateStopLoss(BrokerOrderExecutionCommand command, BrokerOrderRequest request, BrokerInstrumentSpecification instrument, BrokerExecutionContext context)
+    private BrokerEligibilityResult? ValidateStopLoss(BrokerOrderExecutionCommand command, RiskApproval? approval, BrokerOrderRequest request, BrokerInstrumentSpecification instrument, BrokerExecutionContext context)
     {
         var stopLoss = request.StopLoss!.Value;
-        var reference = ResolveReferencePrice(command, request);
+        var reference = ResolveReferencePrice(command, approval, request);
         if (reference is not { } referencePrice) return Reject("REFERENCE_PRICE_UNAVAILABLE", BrokerErrorCategory.Validation, "No reference price is available to validate the stop loss.", context, request);
         var wrongSide = request.Side == BrokerOrderSide.Buy ? stopLoss >= referencePrice : stopLoss <= referencePrice;
         if (wrongSide) return Reject("STOP_LOSS_WRONG_SIDE", BrokerErrorCategory.Validation, "The stop loss is on the wrong side of the reference price.", context, request);
@@ -160,11 +157,12 @@ public sealed class BrokerExecutionValidator(
     }
 
     // Market orders have no requested price; until a broker quote contract exists, the entry approved by the risk engine is the reference.
-    private static decimal? ResolveReferencePrice(BrokerOrderExecutionCommand command, BrokerOrderRequest request) => request.OrderType switch
+    // When approvals are required, only the stored approval is trusted.
+    private decimal? ResolveReferencePrice(BrokerOrderExecutionCommand command, RiskApproval? approval, BrokerOrderRequest request) => request.OrderType switch
     {
         BrokerOrderType.Limit => request.RequestedPrice,
         BrokerOrderType.Stop or BrokerOrderType.StopLimit => request.StopPrice,
-        _ => command.RiskAssessment?.StopDistance?.Entry.Value
+        _ => options.Value.RequireTradingPlanAndRiskApproval ? approval?.ApprovedEntry : command.RiskAssessment?.StopDistance?.Entry.Value
     };
 
     private BrokerEligibilityResult Reject(string code, BrokerErrorCategory category, string message, BrokerExecutionContext context, BrokerOrderRequest request) =>

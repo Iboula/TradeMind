@@ -44,3 +44,10 @@ Depuis l'[ADR-0024](../adr/ADR-0024-order-matches-risk-approval.md), quand `Requ
 | `RISK_APPROVAL_INCOMPLETE` | L'évaluation n'a ni quantité ni stop approuvés |
 | `QUANTITY_EXCEEDS_RISK_APPROVAL` | Quantité supérieure à `PositionSize.FinalQuantity` |
 | `STOP_LOSS_MISMATCH` | Stop-loss plus éloigné que le stop approuvé ; un stop plus serré est accepté |
+| `PLAN_AND_RISK_REQUIRED` | L'ordre ne porte pas `tradingPlanId` et `riskAssessmentId` |
+| `RISK_APPROVAL_NOT_FOUND` | Aucune approbation enregistrée pour ce tenant et cette évaluation |
+| `RISK_APPROVAL_TAMPERED` | L'approbation enregistrée ne correspond plus à son empreinte SHA-256 |
+| `RISK_APPROVAL_ALREADY_USED` | L'approbation a déjà servi à un autre ordre (un rejeu avec la même clé d'idempotence renvoie le résultat d'origine) |
+| `RISK_APPROVAL_STORE_UNAVAILABLE` | Aucun stockage d'approbations n'est configuré |
+
+L'approbation est enregistrée par `IRiskApprovalRegistrar` quand le plan est exécutable et le risque approuvé, puis relue par identifiant : les objets plan et risque fournis par l'appelant sont ignorés.

@@ -16,6 +16,7 @@ public sealed class BrokerDbContext(DbContextOptions<BrokerDbContext> options) :
     public DbSet<BrokerKillSwitchEntity> KillSwitches => Set<BrokerKillSwitchEntity>();
     public DbSet<BrokerExecutionQuarantineEntity> ExecutionQuarantines => Set<BrokerExecutionQuarantineEntity>();
     public DbSet<BrokerPositionOwnershipEntity> PositionOwnership => Set<BrokerPositionOwnershipEntity>();
+    public DbSet<BrokerRiskApprovalEntity> RiskApprovals => Set<BrokerRiskApprovalEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -145,6 +146,36 @@ public sealed class BrokerDbContext(DbContextOptions<BrokerDbContext> options) :
             entity.Property(item => item.Description).HasColumnName("description").HasMaxLength(512).IsRequired();
             entity.HasIndex(item => item.ReconciliationId).HasDatabaseName("ix_broker_reconciliation_items_run");
         });
+        modelBuilder.Entity<BrokerRiskApprovalEntity>(entity =>
+        {
+            entity.ToTable("broker_risk_approvals");
+            entity.HasKey(item => new { item.TenantId, item.RiskAssessmentId }).HasName("pk_broker_risk_approvals");
+            entity.Property(item => item.TenantId).HasColumnName("tenant_id").HasMaxLength(128);
+            entity.Property(item => item.RiskAssessmentId).HasColumnName("risk_assessment_id");
+            entity.Property(item => item.PlanId).HasColumnName("plan_id");
+            entity.Property(item => item.PlanDecisionId).HasColumnName("plan_decision_id");
+            entity.Property(item => item.RiskDecisionId).HasColumnName("risk_decision_id");
+            entity.Property(item => item.PlanRiskAssessmentId).HasColumnName("plan_risk_assessment_id");
+            entity.Property(item => item.PlanInstrument).HasColumnName("plan_instrument").HasMaxLength(128).IsRequired();
+            entity.Property(item => item.RiskInstrument).HasColumnName("risk_instrument").HasMaxLength(128).IsRequired();
+            entity.Property(item => item.PlanDirection).HasColumnName("plan_direction").HasMaxLength(32).IsRequired();
+            entity.Property(item => item.PlanStatus).HasColumnName("plan_status").HasMaxLength(32).IsRequired();
+            entity.Property(item => item.PlanType).HasColumnName("plan_type").HasMaxLength(64).IsRequired();
+            entity.Property(item => item.PlanExpiresAtUtc).HasColumnName("plan_expires_at_utc");
+            entity.Property(item => item.RiskStatus).HasColumnName("risk_status").HasMaxLength(32).IsRequired();
+            entity.Property(item => item.RiskVerdict).HasColumnName("risk_verdict").HasMaxLength(32).IsRequired();
+            entity.Property(item => item.ApprovedQuantity).HasColumnName("approved_quantity").HasPrecision(28, 10);
+            entity.Property(item => item.ApprovedEntry).HasColumnName("approved_entry").HasPrecision(28, 10);
+            entity.Property(item => item.ApprovedStop).HasColumnName("approved_stop").HasPrecision(28, 10);
+            entity.Property(item => item.StopDirection).HasColumnName("stop_direction").HasMaxLength(32);
+            entity.Property(item => item.RiskCompletedAtUtc).HasColumnName("risk_completed_at_utc");
+            entity.Property(item => item.CreatedAtUtc).HasColumnName("created_at_utc");
+            entity.Property(item => item.ContentHash).HasColumnName("content_hash").HasMaxLength(64).IsRequired();
+            entity.Property(item => item.ConsumedAtUtc).HasColumnName("consumed_at_utc");
+            entity.Property(item => item.ConsumedBy).HasColumnName("consumed_by").HasMaxLength(64);
+            entity.HasIndex(item => new { item.TenantId, item.PlanId }).HasDatabaseName("ix_broker_risk_approvals_plan");
+        });
+
         modelBuilder.Entity<BrokerKillSwitchEntity>(entity =>
         {
             entity.ToTable("broker_kill_switches");

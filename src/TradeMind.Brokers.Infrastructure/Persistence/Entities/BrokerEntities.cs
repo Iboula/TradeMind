@@ -147,3 +147,30 @@ public sealed class BrokerPositionOwnershipEntity
     public string ReconciliationState { get; set; } = null!;
     public long ConcurrencyVersion { get; set; }
 }
+
+public sealed class BrokerRiskApprovalEntity
+{
+    public string TenantId { get; set; } = null!;
+    public Guid RiskAssessmentId { get; set; }
+    public Guid PlanId { get; set; }
+    public Guid PlanDecisionId { get; set; }
+    public Guid RiskDecisionId { get; set; }
+    public Guid PlanRiskAssessmentId { get; set; }
+    public string PlanInstrument { get; set; } = null!;
+    public string RiskInstrument { get; set; } = null!;
+    public string PlanDirection { get; set; } = null!;
+    public string PlanStatus { get; set; } = null!;
+    public string PlanType { get; set; } = null!;
+    public DateTimeOffset PlanExpiresAtUtc { get; set; }
+    public string RiskStatus { get; set; } = null!;
+    public string RiskVerdict { get; set; } = null!;
+    public decimal? ApprovedQuantity { get; set; }
+    public decimal? ApprovedEntry { get; set; }
+    public decimal? ApprovedStop { get; set; }
+    public string? StopDirection { get; set; }
+    public DateTimeOffset RiskCompletedAtUtc { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public string ContentHash { get; set; } = null!;
+    public DateTimeOffset? ConsumedAtUtc { get; set; }
+    public string? ConsumedBy { get; set; }
+}
