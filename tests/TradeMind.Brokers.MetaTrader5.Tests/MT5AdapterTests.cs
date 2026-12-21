@@ -338,10 +338,12 @@ public sealed class MT5AdapterTests
         var stopDistance = Math.Max(instrument.MinimumStopDistance * 3m, decimal.Round(referencePrice * 0.005m, instrument.PricePrecision));
         var stopLoss = referencePrice - stopDistance;
         var risk = ValidRiskAssessment(symbol, marketContextId, decisionId, riskAssessmentId, now,
-            new StopDistance(new Price(referencePrice), new Price(stopLoss), stopDistance, instrument.TickSize, stopDistance / instrument.TickSize, MarketDirection.Long));
+            new StopDistance(new Price(referencePrice), new Price(stopLoss), stopDistance, instrument.TickSize, stopDistance / instrument.TickSize, MarketDirection.Long),
+            new PositionSizeProposal(quantity, quantity, quantity, new Money(stopDistance / instrument.TickSize * instrument.TickValue, new CurrencyCode(account.Currency)),
+                new Money(stopDistance / instrument.TickSize * instrument.TickValue * quantity, new CurrencyCode(account.Currency)), null, instrument.QuantityStep, instrument.MinimumQuantity, instrument.MaximumQuantity, false));
         var clientOrderId = "tm-demo-smoke-" + Guid.NewGuid().ToString("N");
         var idempotencyKey = "tm-demo-smoke-key-" + Guid.NewGuid().ToString("N");
-        var request = new BrokerOrderRequest(new("demo-execution-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId, clientOrderId, symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity, null, null, stopLoss, [], BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.ToString(), risk.AssessmentId.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
+        var request = new BrokerOrderRequest(new("demo-execution-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId, clientOrderId, symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity, null, null, stopLoss, [], BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.Value.ToString(), risk.AssessmentId.Value.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
         var command = new BrokerOrderExecutionCommand(request, plan, risk, BrokerExecutionMode.Demo);
         BrokerPositionId? positionId = null;
         var closed = false;
@@ -375,9 +377,9 @@ public sealed class MT5AdapterTests
 
             var conflictingRequest = new BrokerOrderRequest(
                 new("demo-conflict-" + Guid.NewGuid().ToString("N")), executionSessionId, connector.Descriptor.ConnectorId, account.AccountId,
-                clientOrderId + "-conflict", symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity + instrument.QuantityStep, null, null, stopLoss, [],
-                BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.ToString(),
-                risk.AssessmentId.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
+                clientOrderId + "-conflict", symbol, BrokerOrderSide.Buy, BrokerOrderType.Market, quantity, null, null, stopLoss + instrument.TickSize, [],
+                BrokerTimeInForce.Day, null, idempotencyKey, "demo-correlation", "demo-tenant", "demo-org", "demo-smoke-test", plan.PlanId.Value.ToString(),
+                risk.AssessmentId.Value.ToString(), new Dictionary<string, string> { ["demo_confirmation"] = "true" }, now);
             var conflict = await executionService.SubmitOrderAsync(context, new BrokerOrderExecutionCommand(conflictingRequest, plan, risk, BrokerExecutionMode.Demo), CancellationToken.None);
             Assert.Equal(BrokerExecutionResultStatus.Conflict, conflict.Status);
             Assert.Equal("IDEMPOTENCY_CONFLICT", conflict.Error?.Code);
@@ -411,9 +413,9 @@ public sealed class MT5AdapterTests
             TradingPlanStatus.Succeeded, TradingPlanType.ExecutableCandidate, RiskVerdict.Approved, null, [], null, null, [], null, [], [], [], new PreTradeChecklist([]), [], [], [], [], [], [],
             "Validated Demo smoke-test plan.", now.AddMinutes(-1), now, now.AddMinutes(10));
 
-    private static RiskAssessmentResult ValidRiskAssessment(string symbol, MarketContextId contextId, TradingDecisionId decisionId, RiskAssessmentId riskAssessmentId, DateTimeOffset now, StopDistance stopDistance) =>
+    private static RiskAssessmentResult ValidRiskAssessment(string symbol, MarketContextId contextId, TradingDecisionId decisionId, RiskAssessmentId riskAssessmentId, DateTimeOffset now, StopDistance stopDistance, PositionSizeProposal positionSize) =>
         new(riskAssessmentId, decisionId, contextId, new(symbol), Timeframe.H1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
-            null, stopDistance, null, [], null, null, [], [], [], [], [], [], now.AddMinutes(-1), now);
+            null, stopDistance, positionSize, [], null, null, [], [], [], [], [], [], now.AddSeconds(-1), now);
 
     [Fact]
     public async Task Health_exposes_bridge_protocol_terminal_latency_heartbeat_and_reconnect_data()

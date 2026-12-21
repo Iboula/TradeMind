@@ -15,6 +15,7 @@ public sealed class BrokerOptions
     public int OperationTimeoutSeconds { get; set; } = 30;
     public int OrphanPositionStaleAfterSeconds { get; set; } = 300;
     public bool RequireTradingPlanAndRiskApproval { get; set; } = true;
+    public int RiskApprovalTtlSeconds { get; set; } = 60;
     public string[] AllowedConnectors { get; set; } = [];
     public TimeSpan OperationTimeout => TimeSpan.FromSeconds(OperationTimeoutSeconds);
 }
@@ -31,6 +32,7 @@ public sealed class BrokerOptionsValidator : IValidateOptions<BrokerOptions>
         if (options.IdempotencyTtlMinutes is < 1 or > 10080) errors.Add("TradeMind:Brokers:IdempotencyTtlMinutes must be between 1 and 10080.");
         if (options.OperationTimeoutSeconds is < 1 or > 300) errors.Add("TradeMind:Brokers:OperationTimeoutSeconds must be between 1 and 300.");
         if (options.OrphanPositionStaleAfterSeconds is < 1 or > 86400) errors.Add("TradeMind:Brokers:OrphanPositionStaleAfterSeconds must be between 1 and 86400.");
+        if (options.RiskApprovalTtlSeconds is < 1 or > 3600) errors.Add("TradeMind:Brokers:RiskApprovalTtlSeconds must be between 1 and 3600.");
         if (options.AllowLiveExecution && !options.RequireExplicitLiveConfirmation) errors.Add("Live execution must require explicit confirmation.");
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
