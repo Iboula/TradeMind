@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="MediatR" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TradeMind.AI.Context.Application\TradeMind.AI.Context.Application.csproj" />
+    <ProjectReference Include="..\TradeMind.AI.Context.Domain\TradeMind.AI.Context.Domain.csproj" />
+    <ProjectReference Include="..\TradeMind.AI.Knowledge\TradeMind.AI.Knowledge.csproj" />
+    <ProjectReference Include="..\TradeMind.AI.Memory\TradeMind.AI.Memory.csproj" />
+    <ProjectReference Include="..\TradeMind.MarketConnectors.Application\TradeMind.MarketConnectors.Application.csproj" />
+  </ItemGroup>
+
+</Project>

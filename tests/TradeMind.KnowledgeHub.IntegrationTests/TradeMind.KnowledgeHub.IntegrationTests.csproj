@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="coverlet.collector">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TradeMind.KnowledgeHub.Domain\TradeMind.KnowledgeHub.Domain.csproj" />
+    <ProjectReference Include="..\..\src\TradeMind.KnowledgeHub.Application\TradeMind.KnowledgeHub.Application.csproj" />
+    <ProjectReference Include="..\..\src\TradeMind.KnowledgeHub.Infrastructure\TradeMind.KnowledgeHub.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\TradeMind.AI.Knowledge\TradeMind.AI.Knowledge.csproj" />
+  </ItemGroup>
+
+</Project>
