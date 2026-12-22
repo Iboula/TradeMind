@@ -415,8 +415,8 @@ public sealed class MT5AdapterTests
             "Validated Demo smoke-test plan.", now.AddMinutes(-1), now, now.AddMinutes(10));
 
     private static RiskAssessmentResult ValidRiskAssessment(string symbol, MarketContextId contextId, TradingDecisionId decisionId, RiskAssessmentId riskAssessmentId, DateTimeOffset now, StopDistance stopDistance, PositionSizeProposal positionSize) =>
-        new(riskAssessmentId, decisionId, contextId, new(symbol), Timeframe.H1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
-            null, stopDistance, positionSize, [], null, null, [], [], [], [], [], [], now.AddSeconds(-1), now);
+        new(riskAssessmentId, decisionId.Value, contextId.Value, new(symbol), Timeframe.H1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
+            null, stopDistance, positionSize, [], null, null, [], [], [], [], now.AddSeconds(-1), now);
 
     [Fact]
     public async Task Health_exposes_bridge_protocol_terminal_latency_heartbeat_and_reconnect_data()

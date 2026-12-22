@@ -426,8 +426,8 @@ public sealed class RiskApprovalMatchTests
             var positionSize = withPositionSize
                 ? new PositionSizeProposal(quantity, quantity, quantity, new Money(10m, new CurrencyCode("USD")), new Money(10m * quantity, new CurrencyCode("USD")), null, 0.01m, 0.01m, 100m, false)
                 : null;
-            var risk = new RiskAssessmentResult(assessmentId, decisionId, contextId, new(riskInstrument), Timeframe.M1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
-                null, stopDistance, positionSize, [], null, null, [], [], [], [], [], [], completed.AddSeconds(-1), completed);
+            var risk = new RiskAssessmentResult(assessmentId, decisionId.Value, contextId.Value, new(riskInstrument), Timeframe.M1, RiskStrategy.Conservative, RiskAssessmentStatus.Succeeded, RiskVerdict.Approved,
+                null, stopDistance, positionSize, [], null, null, [], [], [], [], completed.AddSeconds(-1), completed);
             var plan = new TradingPlanResult(TradingPlanId.New(), decisionId, planRiskAssessmentId ?? assessmentId, contextId, new("XAUUSD"), Timeframe.M1,
                 direction == MarketDirection.Long ? TradingPlanDirection.Long : TradingPlanDirection.Short, TradingPlanStrategy.DecisionAligned, TradingPlanStatus.Succeeded,
                 TradingPlanType.ExecutableCandidate, RiskVerdict.Approved, null, [], null, null, [], null, [], [], [], new PreTradeChecklist([]), [], [], [], [], [], [],

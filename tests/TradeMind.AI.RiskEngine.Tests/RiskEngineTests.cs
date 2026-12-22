@@ -177,7 +177,7 @@ public sealed class RiskEngineTests
     }
 
     [Fact]
-    public async Task Risks_and_source_traces_are_preserved_and_critical_risks_survive_limits()
+    public async Task Result_identifies_the_decision_and_its_context_without_echoing_ai_annotations()
     {
         var risks = Enumerable.Range(0, 5)
             .Select(index => new DecisionRisk(
@@ -187,8 +187,14 @@ public sealed class RiskEngineTests
         var result = await RiskTestData.Engine(new RiskEngineOptions { MaximumRisks = 2, MaximumTraces = 1 })
             .AssessAsync(RiskTestData.Request(RiskTestData.Decision(risks: risks)), CancellationToken.None);
 
-        Assert.Contains(result.Risks, risk => risk.IsCritical);
-        Assert.Single(result.Traces);
+        var decision = RiskTestData.Decision(risks: risks);
+        var fromDecision = await RiskTestData.Engine().AssessAsync(RiskTestData.Request(decision), CancellationToken.None);
+
+        // Spec 003: decision risks and traces stay on the decision; the assessment only references it.
+        Assert.Equal(RiskVerdict.Approved, result.Verdict);
+        Assert.Equal(decision.DecisionId.Value, fromDecision.ProposalId);
+        Assert.Equal(decision.MarketContextId.Value, fromDecision.ContextId);
+        Assert.DoesNotContain(typeof(RiskAssessmentResult).GetProperties(), property => property.Name is "Risks" or "Traces");
     }
 
     [Fact]
@@ -210,8 +216,8 @@ public sealed class RiskEngineTests
     {
         Assert.Throws<ArgumentException>(() => new RiskAssessmentId(Guid.Empty));
         Assert.Throws<ArgumentException>(() => new TradingDecisionId(Guid.Empty));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RiskAssessmentRequest(
-            RiskAssessmentId.New(), RiskTestData.Decision(), RiskTestData.Profile(), RiskTestData.Account(), RiskTestData.Specification(), timeout: TimeSpan.Zero));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RiskTestData.Decision().ToRiskAssessmentRequest(
+            RiskAssessmentId.New(), RiskTestData.Profile(), RiskTestData.Account(), RiskTestData.Specification(), timeout: TimeSpan.Zero));
 
         var sourceTraces = new List<DecisionTraceReference>();
         var decision = RiskTestData.Decision(traces: sourceTraces);

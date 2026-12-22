@@ -49,7 +49,7 @@ public sealed record RiskApproval
             PlanId = plan.PlanId.Value,
             RiskAssessmentId = risk.AssessmentId.Value,
             PlanDecisionId = plan.DecisionId.Value,
-            RiskDecisionId = risk.DecisionId.Value,
+            RiskDecisionId = risk.ProposalId,
             PlanRiskAssessmentId = plan.RiskAssessmentId.Value,
             PlanInstrument = plan.Instrument.Symbol,
             RiskInstrument = risk.Instrument.Symbol,

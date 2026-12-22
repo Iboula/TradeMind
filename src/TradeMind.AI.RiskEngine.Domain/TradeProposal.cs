@@ -58,7 +58,8 @@ public sealed record TradeProposal
         IReadOnlyCollection<TradeProposalTarget>? targets = null,
         Timeframe? entryTimeframe = null,
         Timeframe? stopTimeframe = null,
-        bool insufficientData = false)
+        bool insufficientData = false,
+        bool sourceSchemaSupported = true)
     {
         if (proposalId == Guid.Empty)
         {
@@ -85,6 +86,7 @@ public sealed record TradeProposal
         EntryTimeframe = entryTimeframe ?? timeframe;
         StopTimeframe = stopTimeframe ?? timeframe;
         InsufficientData = insufficientData || status == TradeProposalStatus.InsufficientData;
+        SourceSchemaSupported = sourceSchemaSupported;
     }
 
     public Guid ProposalId { get; }
@@ -103,4 +105,7 @@ public sealed record TradeProposal
     public Timeframe EntryTimeframe { get; }
     public Timeframe StopTimeframe { get; }
     public bool InsufficientData { get; }
+
+    /// <summary>False when the producer of the proposal used a schema version the adapter does not support.</summary>
+    public bool SourceSchemaSupported { get; }
 }

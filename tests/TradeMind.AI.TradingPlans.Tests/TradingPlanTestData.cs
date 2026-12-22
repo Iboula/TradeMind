@@ -134,8 +134,8 @@ internal static class TradingPlanTestData
 
         return new RiskAssessmentResult(
             riskId,
-            decision.DecisionId,
-            contextId ?? decision.MarketContextId,
+            decision.DecisionId.Value,
+            (contextId ?? decision.MarketContextId).Value,
             selectedInstrument,
             selectedTimeframe,
             RiskStrategy.Conservative,
@@ -148,8 +148,6 @@ internal static class TradingPlanTestData
             null,
             null,
             constraints ?? [constraint],
-            decision.Risks,
-            decision.Traces,
             ["synthetic-risk"],
             [],
             [],

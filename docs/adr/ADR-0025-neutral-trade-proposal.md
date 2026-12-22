@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for TradeMind AI Lab, spec 003 (part 1).
+Accepted for TradeMind AI Lab, spec 003 (parts 1 and 2).
 
 ## Context
 
@@ -11,13 +11,15 @@ The December 2026 audit found that the Risk Engine read `TradingDecisionResult`,
 ## Decision
 
 - `TradeProposal` (in `TradeMind.AI.RiskEngine.Domain`) is the neutral input of the engine: proposal id, source (`AiDecision`, `Strategy`, `Manual`), context id, instrument, timeframe, direction, status, entry, stop, targets. It references no AI type; a test enforces it.
-- `RiskAssessmentRequest` gains a constructor that takes a `TradeProposal`. The existing constructors that take a `TradingDecisionResult` remain and translate it with `TradeProposalAdapters.FromDecision`, the only place that reads AI decision fields for sizing.
+- `RiskAssessmentRequest` takes a `TradeProposal` (part 1). In part 2 its decision constructors are removed: the trading decisions module translates a decision with `ToTradeProposal()` and `ToRiskAssessmentRequest()`, so the dependency points from the AI module to the Risk Engine.
 - Every eligibility and sizing rule reads only `request.Proposal`. Rejection codes are unchanged. The AI decision, when present, is used only for its schema version and id checks and to copy its risk annotations and traces to the result.
 - For a proposal that is not an AI decision, the assessment reports the proposal id as `DecisionId` and the context id as `MarketContextId`, with no risks or traces.
 
+- Part 2: `RiskAssessmentResult` reports `ProposalId` and `ContextId` (`Guid`) instead of `TradingDecisionId` and `MarketContextId`, and no longer echoes the decision's `Risks` and `Traces`; consumers that need them read the decision. `TradeMind.AI.RiskEngine.Domain` and `.Application` reference no `TradeMind.AI.*` project; a test checks the assembly references. An unsupported decision schema is still rejected with `UnsupportedDecisionVersion`, through `TradeProposal.SourceSchemaSupported`.
+
 ## Consequences
 
-Existing callers and results are unchanged. Strategies and the future backtester can call the Risk Engine without the AI modules. Part 2 will move the risk types out of the `TradeMind.AI.*` projects and replace the AI-typed fields of `RiskAssessmentResult` (`DecisionId`, `MarketContextId`, `Risks`, `Traces`) with neutral ones, so that the risk projects no longer reference any AI project.
+Strategies and the future backtester call the Risk Engine without any AI module. Trading plans and the workspace now take agent traces and critical risks from the decision only, where the Risk Engine used to duplicate them. The projects keep their `TradeMind.AI.RiskEngine.*` names: renaming them would touch every reference for no behavioural gain, and can be done later.
 
 ## Rejected alternatives
 

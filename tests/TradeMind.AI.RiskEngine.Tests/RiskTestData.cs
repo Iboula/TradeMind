@@ -153,16 +153,15 @@ internal static class RiskTestData
         PortfolioRiskContext? portfolio,
         TimeSpan? timeout,
         TradingDecisionId? requestedDecisionId) =>
-        new(
+        decision.ToRiskAssessmentRequest(
             RiskAssessmentId.New(),
-            requestedDecisionId ?? decision.DecisionId,
-            decision,
             profile ?? Profile(),
             account ?? Account(),
             specification ?? Specification(),
             portfolio,
             RiskStrategy.Conservative,
-            timeout);
+            timeout,
+            requestedDecisionId);
 
     public static IRiskEngine Engine(
         RiskEngineOptions? options = null,

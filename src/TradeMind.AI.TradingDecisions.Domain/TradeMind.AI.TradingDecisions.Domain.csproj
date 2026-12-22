@@ -5,6 +5,7 @@
     <ProjectReference Include="..\TradeMind.AI.ExpertAgents.Domain\TradeMind.AI.ExpertAgents.Domain.csproj" />
     <ProjectReference Include="..\TradeMind.AI.Context.Domain\TradeMind.AI.Context.Domain.csproj" />
     <ProjectReference Include="..\TradeMind.Market.Abstractions\TradeMind.Market.Abstractions.csproj" />
+    <ProjectReference Include="..\TradeMind.AI.RiskEngine.Domain\TradeMind.AI.RiskEngine.Domain.csproj" />
   </ItemGroup>
 
 </Project>

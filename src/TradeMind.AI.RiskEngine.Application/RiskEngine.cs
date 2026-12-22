@@ -1,10 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using TradeMind.AI.Context.Domain;
-using TradeMind.AI.ExpertAgents.Domain;
 using TradeMind.AI.RiskEngine.Domain;
-using TradeMind.AI.TradingDecisions.Domain;
 using TradeMind.Market.Abstractions;
 
 namespace TradeMind.AI.RiskEngine.Application;
@@ -413,11 +410,10 @@ public sealed class RiskEngine(
         DateTimeOffset? completedAt = null)
     {
         var completed = completedAt ?? timeProvider.GetUtcNow();
-        var decision = request.Decision;
         return new RiskAssessmentResult(
             request.AssessmentId,
-            request.DecisionId,
-            new MarketContextId(request.Proposal.ContextId),
+            request.ProposalId,
+            request.Proposal.ContextId,
             request.Instrument.Instrument,
             request.Proposal.Timeframe,
             request.Strategy,
@@ -430,31 +426,11 @@ public sealed class RiskEngine(
             drawdown,
             exposure,
             Truncate(constraints, _options.MaximumConstraints),
-            TruncateCriticalRisks(decision?.Risks ?? [], _options.MaximumRisks),
-            Truncate(decision?.Traces ?? [], _options.MaximumTraces),
             limitations.Take(_options.MaximumLimitations).ToArray(),
             warnings.Take(_options.MaximumWarnings).ToArray(),
             errors,
             createdAt,
             completed);
-    }
-
-    private static IReadOnlyCollection<DecisionRisk> TruncateCriticalRisks(IReadOnlyCollection<DecisionRisk> source, int maximum)
-    {
-        var ordered = source
-            .OrderByDescending(risk => risk.Source.Severity)
-            .ThenBy(risk => risk.Source.Description, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        var result = ordered.Take(maximum).ToList();
-        foreach (var critical in ordered.Where(risk => risk.IsCritical))
-        {
-            if (!result.Contains(critical))
-            {
-                result.Add(critical);
-            }
-        }
-
-        return result;
     }
 
     private static IReadOnlyCollection<T> Truncate<T>(IReadOnlyCollection<T> source, int maximum) => source.Take(maximum).ToArray();

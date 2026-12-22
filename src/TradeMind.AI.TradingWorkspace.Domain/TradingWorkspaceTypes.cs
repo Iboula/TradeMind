@@ -512,8 +512,8 @@ public sealed record WorkspaceRiskSummary
     {
         IsAvailable = source is not null;
         AssessmentId = source?.AssessmentId;
-        DecisionId = source?.DecisionId;
-        MarketContextId = source?.MarketContextId;
+        DecisionId = source is null ? null : new TradingDecisionId(source.ProposalId);
+        MarketContextId = source is null ? null : new MarketContextId(source.ContextId);
         Status = source?.Status;
         Verdict = source?.Verdict;
         Quantity = source?.PositionSize?.FinalQuantity;

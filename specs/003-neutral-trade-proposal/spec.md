@@ -1,6 +1,6 @@
 # Spec 003 — Moteur de risque indépendant de l'IA (TradeProposal neutre)
 
-- **Statut :** partie 1 implémentée (contrat neutre, moteur qui ne lit que la proposition) ; partie 2 à venir (projets et résultat sans type IA)
+- **Statut :** parties 1 (contrat neutre, moteur qui ne lit que la proposition) et 2 (projets et résultat sans type IA) implémentées
 - **Epic :** E3 — Sécuriser la chaîne d'exécution
 - **Dépend de :** spec 002
 
@@ -31,7 +31,11 @@ L'audit du 21 décembre 2026 a relevé que le moteur de risque lisait directemen
 ### S4 — Indépendance vérifiée
 - Un test échoue si `TradeProposal` expose un type d'un module `TradeMind.AI.*` autre que le domaine du risque.
 
-## Hors périmètre (partie 2)
+### S5 — Partie 2 : aucune dépendance IA
+- Les projets du moteur de risque ne référencent aucun module `TradeMind.AI.*` (test sur les références d'assemblage).
+- Le résultat rapporte `ProposalId` et `ContextId` ; il ne recopie plus les risques ni les traces de la décision.
+- L'adaptateur vit dans le module des décisions IA : la dépendance va de l'IA vers le risque.
 
-- Déplacer les types de risque hors des projets `TradeMind.AI.*`.
-- Remplacer les champs IA du résultat (`DecisionId`, `MarketContextId`, `Risks`, `Traces`) par des champs neutres.
+## Hors périmètre
+
+- Renommer les projets `TradeMind.AI.RiskEngine.*` (sans effet sur le comportement).

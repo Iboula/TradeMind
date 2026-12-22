@@ -28,10 +28,8 @@ public sealed class TradeProposalTests
         var result = await RiskTestData.Engine().AssessAsync(Request(proposal), CancellationToken.None);
 
         Assert.Equal(RiskVerdict.Approved, result.Verdict);
-        Assert.Equal(proposal.ProposalId, result.DecisionId.Value);
-        Assert.Equal(proposal.ContextId, result.MarketContextId.Value);
-        Assert.Empty(result.Risks);
-        Assert.Empty(result.Traces);
+        Assert.Equal(proposal.ProposalId, result.ProposalId);
+        Assert.Equal(proposal.ContextId, result.ContextId);
     }
 
     [Theory]
@@ -93,7 +91,7 @@ public sealed class TradeProposalTests
     {
         var decision = RiskTestData.Decision();
 
-        var proposal = TradeProposalAdapters.FromDecision(decision);
+        var proposal = decision.ToTradeProposal();
 
         Assert.Equal(TradeProposalSource.AiDecision, proposal.Source);
         Assert.Equal(decision.DecisionId.Value, proposal.ProposalId);
@@ -103,6 +101,28 @@ public sealed class TradeProposalTests
         Assert.Equal(decision.Entry!.Price, proposal.Entry);
         Assert.Equal(decision.Stop!.Price, proposal.Stop);
         Assert.Equal(decision.Targets.Count, proposal.Targets.Count);
+    }
+
+    [Fact]
+    public async Task Unsupported_decision_schema_is_rejected_with_its_own_code()
+    {
+        var proposal = new TradeProposal(Guid.NewGuid(), TradeProposalSource.AiDecision, Guid.NewGuid(), RiskTestData.Instrument, RiskTestData.Timeframe,
+            TradeProposalDirection.Long, TradeProposalStatus.Ready, new Price(1.1000m), new Price(1.0900m), sourceSchemaSupported: false);
+
+        var result = await RiskTestData.Engine().AssessAsync(Request(proposal), CancellationToken.None);
+
+        Assert.Contains(result.Errors, error => error.Code == RiskRejectionCode.UnsupportedDecisionVersion.ToString());
+    }
+
+    [Theory]
+    [InlineData(typeof(RiskAssessmentResult))]
+    [InlineData(typeof(RiskAssessmentRequest))]
+    [InlineData(typeof(IRiskEngine))]
+    public void Risk_engine_assemblies_reference_no_ai_module(Type type)
+    {
+        var references = type.Assembly.GetReferencedAssemblies().Select(name => name.Name ?? string.Empty);
+
+        Assert.DoesNotContain(references, name => name.StartsWith("TradeMind.AI.", StringComparison.Ordinal) && !name.StartsWith("TradeMind.AI.RiskEngine.", StringComparison.Ordinal));
     }
 
     [Fact]
