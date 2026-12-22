@@ -1,6 +1,6 @@
 # Spec 004 — Spread et frais dans le risque, profil petit capital
 
-- **Statut :** implémentée (en revue)
+- **Statut :** implémentée (PR 38 fusionnée)
 - **Epic :** E3 — Sécuriser la chaîne d'exécution
 - **Dépend de :** spec 003
 
