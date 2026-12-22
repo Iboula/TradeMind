@@ -130,7 +130,7 @@ public sealed class BrokerExecutionHardeningTests
         metrics = new RecordingMetrics();
         return new BrokerExecutionService(
             registry,
-            new BrokerExecutionValidator(authorization, clock, options),
+            new BrokerExecutionValidator(authorization, clock, options, killSwitchStore: TestKillSwitches.Clear()),
             authorization,
             new InMemoryBrokerIdempotencyStore(),
             new NoOpBrokerExecutionRecordWriter(),

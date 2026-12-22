@@ -4,6 +4,8 @@ public sealed class TradingCostSizingTests
 {
     private static readonly CurrencyCode Usd = RiskTestData.Usd;
 
+    private static readonly TradingHistoryContext Flat = new(RiskTestData.Instrument, 0, 0);
+
     private static InstrumentTradingCosts Costs(decimal spreadTicks = 20, decimal commission = 7) =>
         new(spreadTicks, new Money(commission, Usd));
 
@@ -107,7 +109,7 @@ public sealed class TradingCostSizingTests
         var result = await RiskTestData.Engine().AssessAsync(
             RiskTestData.Request(
                 profile: RiskProfile.FromCapital("small-account", new Money(100, Usd)),
-                account: RiskTestData.Account(balance: 100, equity: 100)),
+                account: RiskTestData.Account(balance: 100, equity: 100)) with { TradingHistory = Flat },
             CancellationToken.None);
 
         Assert.Null(result.PositionSize);
@@ -122,7 +124,7 @@ public sealed class TradingCostSizingTests
             RiskTestData.Request(
                 profile: RiskProfile.FromCapital("small-account", new Money(100, Usd)),
                 account: RiskTestData.Account(balance: 100, equity: 100),
-                specification: SpecificationWithCosts(Costs())),
+                specification: SpecificationWithCosts(Costs())) with { TradingHistory = Flat },
             CancellationToken.None);
 
         Assert.Null(result.PositionSize);
@@ -141,7 +143,7 @@ public sealed class TradingCostSizingTests
                 decision,
                 profile: profile,
                 account: RiskTestData.Account(balance: 95, equity: 95, drawdown: 5),
-                specification: SpecificationWithCosts(Costs(0, 0))),
+                specification: SpecificationWithCosts(Costs(0, 0))) with { TradingHistory = Flat },
             CancellationToken.None);
 
         Assert.Null(result.PositionSize);

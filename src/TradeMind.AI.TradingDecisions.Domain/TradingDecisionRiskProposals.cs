@@ -50,9 +50,13 @@ public static class TradingDecisionRiskProposals
         RiskStrategy strategy = RiskStrategy.Conservative,
         TimeSpan? timeout = null,
         TradingDecisionId? expectedDecisionId = null,
-        int version = RiskAssessmentRequest.CurrentVersion)
+        int version = RiskAssessmentRequest.CurrentVersion,
+        TradingHistoryContext? tradingHistory = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        return new RiskAssessmentRequest(assessmentId, (expectedDecisionId ?? decision.DecisionId).Value, decision.ToTradeProposal(), riskProfile, account, instrument, portfolio, strategy, timeout, version);
+        return new RiskAssessmentRequest(assessmentId, (expectedDecisionId ?? decision.DecisionId).Value, decision.ToTradeProposal(), riskProfile, account, instrument, portfolio, strategy, timeout, version)
+        {
+            TradingHistory = tradingHistory
+        };
     }
 }

@@ -113,7 +113,10 @@ public enum RiskRejectionCode
     ExposureLimitReached,
     IncompleteInstrumentSpecification,
     InvalidRequest,
-    Unknown
+    Unknown,
+    TradingHistoryRequired,
+    PositionAlreadyOpen,
+    ConsecutiveLossLimitReached
 }
 
 public enum RiskVerdict
@@ -206,7 +209,10 @@ public sealed record RiskProfile
         Money? maximumPlatformRisk = null,
         decimal minimumRMultiple = 1,
         IReadOnlyCollection<RiskLimit>? additionalLimits = null,
-        bool requireTradingCosts = false)
+        bool requireTradingCosts = false,
+        int? maximumPositionsPerInstrument = null,
+        int? maximumConsecutiveLosses = null,
+        bool forbidRiskIncreaseAfterLoss = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(accountCurrency);
@@ -218,6 +224,11 @@ public sealed record RiskProfile
         if (minimumRMultiple < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(minimumRMultiple));
+        }
+
+        if (maximumPositionsPerInstrument is <= 0 || maximumConsecutiveLosses is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximumPositionsPerInstrument), "Discipline limits must be positive.");
         }
 
         foreach (var value in new[]
@@ -260,20 +271,26 @@ public sealed record RiskProfile
         MinimumRMultiple = minimumRMultiple;
         AdditionalLimits = Array.AsReadOnly(additionalLimits.ToArray());
         RequireTradingCosts = requireTradingCosts;
+        MaximumPositionsPerInstrument = maximumPositionsPerInstrument;
+        MaximumConsecutiveLosses = maximumConsecutiveLosses;
+        ForbidRiskIncreaseAfterLoss = forbidRiskIncreaseAfterLoss;
     }
 
     /// <summary>
     /// Builds a profile whose limits are fixed fractions of the starting capital.
     /// The amounts are frozen at creation: a loss never raises the per-trade risk to "catch up".
     /// Trading costs (spread and commission) are mandatory, because on a small account they are
-    /// a large share of the risk.
+    /// a large share of the risk. Discipline rules (spec 005) are on: one position per instrument,
+    /// a pause after <paramref name="maximumConsecutiveLosses"/> losses in a row, and no risk
+    /// increase after a loss.
     /// </summary>
     public static RiskProfile FromCapital(
         string id,
         Money startingCapital,
         decimal riskPercentPerTrade = 1,
         decimal dailyLossPercent = 3,
-        decimal maximumDrawdownPercent = 10)
+        decimal maximumDrawdownPercent = 10,
+        int maximumConsecutiveLosses = 3)
     {
         if (startingCapital.Amount <= 0)
         {
@@ -308,7 +325,10 @@ public sealed record RiskProfile
             weeklyLossLimit: null,
             Share(maximumDrawdownPercent),
             additionalLimits: [],
-            requireTradingCosts: true);
+            requireTradingCosts: true,
+            maximumPositionsPerInstrument: 1,
+            maximumConsecutiveLosses: maximumConsecutiveLosses,
+            forbidRiskIncreaseAfterLoss: true);
     }
 
     public string Id { get; }
@@ -324,6 +344,58 @@ public sealed record RiskProfile
     public decimal MinimumRMultiple { get; }
     public IReadOnlyList<RiskLimit> AdditionalLimits { get; }
     public bool RequireTradingCosts { get; }
+
+    /// <summary>Open positions allowed on one instrument; blocks averaging down and pyramiding.</summary>
+    public int? MaximumPositionsPerInstrument { get; }
+
+    /// <summary>Losses in a row (current trading day) after which no new trade is sized.</summary>
+    public int? MaximumConsecutiveLosses { get; }
+
+    /// <summary>After a losing trade, the next trade may not risk more than that trade did (anti-martingale).</summary>
+    public bool ForbidRiskIncreaseAfterLoss { get; }
+
+    /// <summary>True when a discipline rule needs <see cref="TradingHistoryContext"/>.</summary>
+    public bool RequiresTradingHistory =>
+        MaximumPositionsPerInstrument is not null || MaximumConsecutiveLosses is not null || ForbidRiskIncreaseAfterLoss;
+}
+
+/// <summary>
+/// Recent trading facts the discipline rules need, supplied by the caller from the trade ledger.
+/// </summary>
+public sealed record TradingHistoryContext
+{
+    public TradingHistoryContext(
+        Instrument instrument,
+        int openPositionsOnInstrument,
+        int consecutiveLossesToday,
+        bool lastClosedTradeWasLoss = false,
+        Money? lastClosedTradeRisk = null)
+    {
+        ArgumentNullException.ThrowIfNull(instrument);
+        if (openPositionsOnInstrument < 0 || consecutiveLossesToday < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(openPositionsOnInstrument), "Trade counts cannot be negative.");
+        }
+
+        if (lastClosedTradeRisk is { } risk)
+        {
+            risk.RequireNonNegative(nameof(lastClosedTradeRisk));
+        }
+
+        Instrument = instrument;
+        OpenPositionsOnInstrument = openPositionsOnInstrument;
+        ConsecutiveLossesToday = consecutiveLossesToday;
+        LastClosedTradeWasLoss = lastClosedTradeWasLoss;
+        LastClosedTradeRisk = lastClosedTradeRisk;
+    }
+
+    public Instrument Instrument { get; }
+    public int OpenPositionsOnInstrument { get; }
+    public int ConsecutiveLossesToday { get; }
+    public bool LastClosedTradeWasLoss { get; }
+
+    /// <summary>Risk taken at entry by the last closed trade, in the account currency.</summary>
+    public Money? LastClosedTradeRisk { get; }
 }
 
 public sealed record AccountRiskContext
@@ -579,6 +651,9 @@ public sealed record RiskAssessmentRequest
     public PortfolioRiskContext? Portfolio { get; }
     public RiskStrategy Strategy { get; }
     public TimeSpan? Timeout { get; }
+
+    /// <summary>Recent trades for the discipline rules (spec 005); required when the profile enables them.</summary>
+    public TradingHistoryContext? TradingHistory { get; init; }
 }
 
 public sealed record RiskConstraintEvaluation

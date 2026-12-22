@@ -109,6 +109,51 @@ public sealed class DefaultRiskEligibilityPolicy(
             return Reject(RiskRejectionCode.CurrencyMismatch, "Portfolio limits must use the account currency.");
         }
 
+        return EvaluateDiscipline(request);
+    }
+
+    // Spec 005: no averaging down, no pyramiding, a pause after a losing streak, no martingale.
+    private static ValueTask<RiskEligibilityDecision> EvaluateDiscipline(RiskAssessmentRequest request)
+    {
+        var profile = request.RiskProfile;
+        if (!profile.RequiresTradingHistory)
+        {
+            return ValueTask.FromResult(RiskEligibilityDecision.Include());
+        }
+
+        if (request.TradingHistory is not { } history)
+        {
+            return Reject(RiskRejectionCode.TradingHistoryRequired, "The risk profile requires open positions and recent results before sizing a trade.");
+        }
+
+        if (history.Instrument != request.Proposal.Instrument)
+        {
+            return Reject(RiskRejectionCode.InstrumentMismatch, "The trading history does not describe the proposal instrument.");
+        }
+
+        if (profile.MaximumPositionsPerInstrument is { } maximumPositions && history.OpenPositionsOnInstrument >= maximumPositions)
+        {
+            return Reject(RiskRejectionCode.PositionAlreadyOpen, "A position is already open on this instrument; adding to it (averaging down or pyramiding) is not allowed.");
+        }
+
+        if (profile.MaximumConsecutiveLosses is { } maximumLosses && history.ConsecutiveLossesToday >= maximumLosses)
+        {
+            return Reject(RiskRejectionCode.ConsecutiveLossLimitReached, "The consecutive loss limit is reached; trading resumes on the next trading day.");
+        }
+
+        if (profile.ForbidRiskIncreaseAfterLoss && history.LastClosedTradeWasLoss)
+        {
+            if (history.LastClosedTradeRisk is not { } lastRisk)
+            {
+                return Reject(RiskRejectionCode.TradingHistoryRequired, "The risk of the last losing trade is required to prevent a risk increase after a loss.");
+            }
+
+            if (lastRisk.Currency != profile.AccountCurrency)
+            {
+                return Reject(RiskRejectionCode.CurrencyMismatch, "The last trade risk must use the account currency.");
+            }
+        }
+
         return ValueTask.FromResult(RiskEligibilityDecision.Include());
     }
 

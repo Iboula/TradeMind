@@ -275,12 +275,32 @@ public sealed record KillSwitchKey
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         Scope = scope;
-        Value = value.Trim();
+        Value = scope == KillSwitchScope.Instrument ? value.Trim().ToUpperInvariant() : value.Trim();
     }
+
+    /// <summary>Value of the single global kill switch key.</summary>
+    public const string GlobalValue = "all";
 
     public KillSwitchScope Scope { get; }
     public string Value { get; }
     public override string ToString() => $"{Scope}:{Value}";
+
+    /// <summary>Every kill switch key that can block an order, from the widest scope to the narrowest.</summary>
+    public static IReadOnlyList<KillSwitchKey> ForOrder(string? tenantId, string brokerId, string accountId, string instrument, string executionSessionId)
+    {
+        var keys = new List<KillSwitchKey> { new(KillSwitchScope.Global, GlobalValue) };
+        Add(KillSwitchScope.Tenant, tenantId);
+        Add(KillSwitchScope.Broker, brokerId);
+        Add(KillSwitchScope.Account, accountId);
+        Add(KillSwitchScope.Instrument, instrument);
+        Add(KillSwitchScope.ExecutionSession, executionSessionId);
+        return keys.AsReadOnly();
+
+        void Add(KillSwitchScope scope, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) keys.Add(new KillSwitchKey(scope, value));
+        }
+    }
 }
 
 public sealed record KillSwitchSnapshot(KillSwitchKey Key, KillSwitchState State, string? ChangedBy, DateTimeOffset ChangedAtUtc, string Reason)

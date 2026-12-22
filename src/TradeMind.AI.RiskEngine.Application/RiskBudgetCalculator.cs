@@ -43,6 +43,14 @@ internal sealed class RiskBudgetCalculator
         AddMoneyCandidate(candidates, RiskConstraintKind.PlatformLimit, profile.MaximumPlatformRisk, account.CurrentPlatformRisk,
             "risk-profile.maximum-platform-risk", true, false);
 
+        // Spec 005: after a loss the next trade never risks more than the losing one (anti-martingale).
+        if (profile.ForbidRiskIncreaseAfterLoss
+            && request.TradingHistory is { LastClosedTradeWasLoss: true, LastClosedTradeRisk: { } lastLosingRisk })
+        {
+            AddMoneyCandidate(candidates, RiskConstraintKind.Additional, lastLosingRisk, null,
+                "anti-martingale.last-losing-trade-risk", true, true);
+        }
+
         foreach (var limit in profile.AdditionalLimits.OrderBy(item => item.Kind).ThenBy(item => item.Source, StringComparer.Ordinal))
         {
             AddMoneyCandidate(candidates, limit.Kind, limit.Limit, limit.Consumed, limit.Source, limit.IsHard, limit.IsReducible);
