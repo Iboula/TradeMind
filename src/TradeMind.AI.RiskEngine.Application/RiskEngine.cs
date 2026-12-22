@@ -247,7 +247,8 @@ public sealed class RiskEngine(
             proposal.MaximumQuantity,
             true,
             reasons,
-            proposal.Formula);
+            proposal.Formula,
+            proposal.TradingCostPerQuantityUnit);
     }
 
     private List<RMultipleAssessment> BuildRMultiples(

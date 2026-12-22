@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Options;
 using TradeMind.AI.RiskEngine.Domain;
 
@@ -164,8 +165,20 @@ public sealed class DefaultPositionSizingPolicy : IPositionSizingPolicy
         }
 
         var specification = request.Instrument;
-        var riskPerUnitAmount = stopDistance.TickCount * specification.TickValue.Amount;
-        if (riskPerUnitAmount <= 0)
+        var costs = specification.TradingCosts;
+        if (costs is null && request.RiskProfile.RequireTradingCosts)
+        {
+            return ValueTask.FromResult(PositionSizingDecision.Reject(
+                RiskRejectionCode.IncompleteInstrumentSpecification,
+                "The risk profile requires the instrument spread and commission before sizing a position."));
+        }
+
+        var stopRiskPerUnit = stopDistance.TickCount * specification.TickValue.Amount;
+        var costPerUnitAmount = costs is null
+            ? 0m
+            : (costs.SpreadTicks * specification.TickValue.Amount) + costs.CommissionPerQuantity.Amount;
+        var riskPerUnitAmount = stopRiskPerUnit + costPerUnitAmount;
+        if (stopRiskPerUnit <= 0 || riskPerUnitAmount <= 0)
         {
             return ValueTask.FromResult(PositionSizingDecision.Reject(
                 RiskRejectionCode.InvalidSizing,
@@ -177,9 +190,12 @@ public sealed class DefaultPositionSizingPolicy : IPositionSizingPolicy
         var roundedQuantity = FloorToStep(rawQuantity, specification.QuantityStep);
         if (roundedQuantity < specification.MinimumQuantity)
         {
+            var minimumRisk = specification.MinimumQuantity * riskPerUnitAmount;
             return ValueTask.FromResult(PositionSizingDecision.Reject(
                 RiskRejectionCode.QuantityBelowMinimum,
-                "The minimum quantity would exceed the effective risk budget."));
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Insufficient capital for this instrument: the minimum quantity {specification.MinimumQuantity:G29} would risk {minimumRisk:0.00} {riskPerUnit.Currency.Value}{(costs is null ? string.Empty : " including costs")}, above the {budget.Amount.Amount:0.00} {budget.Amount.Currency.Value} budget. The risk is never raised to reach the minimum quantity.")));
         }
 
         var finalQuantity = roundedQuantity;
@@ -214,9 +230,14 @@ public sealed class DefaultPositionSizingPolicy : IPositionSizingPolicy
             specification.MinimumQuantity,
             specification.MaximumQuantity,
             reduced,
-            reductions);
+            reductions,
+            costs is null ? CostlessFormula : CostFormula,
+            costs is null ? null : new Money(costPerUnitAmount, specification.TickValue.Currency));
         return ValueTask.FromResult(PositionSizingDecision.Include(proposal));
     }
+
+    private const string CostlessFormula = "(StopDistance / TickSize) * TickValue";
+    private const string CostFormula = "((StopDistance / TickSize) + SpreadTicks) * TickValue + CommissionPerQuantity";
 
     private static decimal FloorToStep(decimal value, decimal step) => decimal.Floor(value / step) * step;
 }

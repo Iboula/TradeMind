@@ -205,7 +205,8 @@ public sealed record RiskProfile
         Money? maximumAccountRisk = null,
         Money? maximumPlatformRisk = null,
         decimal minimumRMultiple = 1,
-        IReadOnlyCollection<RiskLimit>? additionalLimits = null)
+        IReadOnlyCollection<RiskLimit>? additionalLimits = null,
+        bool requireTradingCosts = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(accountCurrency);
@@ -258,6 +259,56 @@ public sealed record RiskProfile
         MaximumPlatformRisk = maximumPlatformRisk;
         MinimumRMultiple = minimumRMultiple;
         AdditionalLimits = Array.AsReadOnly(additionalLimits.ToArray());
+        RequireTradingCosts = requireTradingCosts;
+    }
+
+    /// <summary>
+    /// Builds a profile whose limits are fixed fractions of the starting capital.
+    /// The amounts are frozen at creation: a loss never raises the per-trade risk to "catch up".
+    /// Trading costs (spread and commission) are mandatory, because on a small account they are
+    /// a large share of the risk.
+    /// </summary>
+    public static RiskProfile FromCapital(
+        string id,
+        Money startingCapital,
+        decimal riskPercentPerTrade = 1,
+        decimal dailyLossPercent = 3,
+        decimal maximumDrawdownPercent = 10)
+    {
+        if (startingCapital.Amount <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(startingCapital), "Starting capital must be positive.");
+        }
+
+        foreach (var percent in new[] { riskPercentPerTrade, dailyLossPercent, maximumDrawdownPercent })
+        {
+            if (percent <= 0 || percent > 100)
+            {
+                throw new ArgumentOutOfRangeException(nameof(riskPercentPerTrade), "Capital percentages must be in (0, 100].");
+            }
+        }
+
+        if (riskPercentPerTrade > dailyLossPercent || dailyLossPercent > maximumDrawdownPercent)
+        {
+            throw new ArgumentException(
+                "Limits must be ordered: per-trade risk <= daily loss <= maximum drawdown.",
+                nameof(riskPercentPerTrade));
+        }
+
+        Money Share(decimal percent) => new(
+            decimal.Round(startingCapital.Amount * percent / 100m, 2, MidpointRounding.ToZero),
+            startingCapital.Currency);
+
+        return new RiskProfile(
+            id,
+            startingCapital.Currency,
+            riskPercentPerTrade,
+            Share(riskPercentPerTrade),
+            Share(dailyLossPercent),
+            weeklyLossLimit: null,
+            Share(maximumDrawdownPercent),
+            additionalLimits: [],
+            requireTradingCosts: true);
     }
 
     public string Id { get; }
@@ -272,6 +323,7 @@ public sealed record RiskProfile
     public Money? MaximumPlatformRisk { get; }
     public decimal MinimumRMultiple { get; }
     public IReadOnlyList<RiskLimit> AdditionalLimits { get; }
+    public bool RequireTradingCosts { get; }
 }
 
 public sealed record AccountRiskContext
@@ -336,7 +388,8 @@ public sealed record InstrumentRiskSpecification
         decimal quantityStep,
         decimal minimumQuantity,
         decimal maximumQuantity,
-        Money? exposurePerQuantity = null)
+        Money? exposurePerQuantity = null,
+        InstrumentTradingCosts? tradingCosts = null)
     {
         ArgumentNullException.ThrowIfNull(instrument);
         ArgumentNullException.ThrowIfNull(quoteCurrency);
@@ -365,6 +418,11 @@ public sealed record InstrumentRiskSpecification
             }
         }
 
+        if (tradingCosts is not null && tradingCosts.CommissionPerQuantity.Currency != tickValue.Currency)
+        {
+            throw new ArgumentException("Commission per quantity must use the tick value currency.", nameof(tradingCosts));
+        }
+
         Instrument = instrument;
         QuoteCurrency = quoteCurrency;
         TickSize = tickSize;
@@ -373,6 +431,7 @@ public sealed record InstrumentRiskSpecification
         MinimumQuantity = minimumQuantity;
         MaximumQuantity = maximumQuantity;
         ExposurePerQuantity = exposurePerQuantity;
+        TradingCosts = tradingCosts;
     }
 
     public Instrument Instrument { get; }
@@ -383,6 +442,33 @@ public sealed record InstrumentRiskSpecification
     public decimal MinimumQuantity { get; }
     public decimal MaximumQuantity { get; }
     public Money? ExposurePerQuantity { get; }
+
+    /// <summary>Spread and commission; null means the costs are unknown.</summary>
+    public InstrumentTradingCosts? TradingCosts { get; }
+}
+
+/// <summary>
+/// Costs paid on every trade, counted as risk: the stop loses the stop distance plus these costs.
+/// </summary>
+public sealed record InstrumentTradingCosts
+{
+    public InstrumentTradingCosts(decimal spreadTicks, Money commissionPerQuantity)
+    {
+        if (spreadTicks < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(spreadTicks), "Spread cannot be negative.");
+        }
+
+        commissionPerQuantity.RequireNonNegative(nameof(commissionPerQuantity));
+        SpreadTicks = spreadTicks;
+        CommissionPerQuantity = commissionPerQuantity;
+    }
+
+    /// <summary>Spread in ticks, as quoted by the broker (use the widest expected value).</summary>
+    public decimal SpreadTicks { get; }
+
+    /// <summary>Round-trip commission (open and close) for one quantity unit.</summary>
+    public Money CommissionPerQuantity { get; }
 }
 
 public sealed record PortfolioRiskContext
@@ -622,7 +708,8 @@ public sealed record PositionSizeProposal
         decimal maximumQuantity,
         bool reduced,
         IReadOnlyCollection<string>? reductionReasons = null,
-        string formula = "(StopDistance / TickSize) * TickValue")
+        string formula = "(StopDistance / TickSize) * TickValue",
+        Money? tradingCostPerQuantityUnit = null)
     {
         if (rawQuantity < 0 || roundedQuantity < 0 || finalQuantity < 0)
         {
@@ -660,6 +747,13 @@ public sealed record PositionSizeProposal
             .Distinct(StringComparer.Ordinal)
             .ToArray());
         Formula = formula.Trim();
+        if (tradingCostPerQuantityUnit is { } cost)
+        {
+            cost.RequireNonNegative(nameof(tradingCostPerQuantityUnit));
+            riskPerQuantityUnit.EnsureCurrency(cost);
+        }
+
+        TradingCostPerQuantityUnit = tradingCostPerQuantityUnit;
     }
 
     public decimal RawQuantity { get; }
@@ -674,6 +768,9 @@ public sealed record PositionSizeProposal
     public bool Reduced { get; }
     public IReadOnlyList<string> ReductionReasons { get; }
     public string Formula { get; }
+
+    /// <summary>Part of <see cref="RiskPerQuantityUnit"/> that comes from spread and commission.</summary>
+    public Money? TradingCostPerQuantityUnit { get; }
 }
 
 public sealed record RMultipleAssessment
