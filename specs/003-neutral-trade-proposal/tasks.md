@@ -7,4 +7,4 @@
 - [x] T5 — Tests : équivalence IA / stratégie, propositions non éligibles, test d'indépendance (`TradeProposalTests`)
 - [x] T6 — ADR-0025, README du moteur de risque
 - [x] T7 — Partie 2 : projets de risque sans référence IA, résultat neutre (`ProposalId`, `ContextId`), consommateurs adaptés
-- [ ] T8 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T8 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR 37 fusionnée le 22 décembre 2026)
