@@ -1,31 +1,46 @@
-# TradeMind
+# TradeMind AI Lab
 
-TradeMind is an AI-assisted trading research and decision-support platform focused on helping traders analyze markets, validate strategies, and improve risk management.
+TradeMind AI Lab is a research and validation platform for systematic trading on **XAUUSD** and **BTCUSD**. It collects market data, backtests strategies with real costs, validates them statistically, lets AI agents analyse and explain, and only then runs them in paper trading and on a demo account.
 
-## Vision
-Build a modular platform that combines market data, AI reasoning, backtesting, and trade journaling to support disciplined trading.
+**Statistically proven profitability comes before autonomy.** Live trading is not a goal in itself; it is a decision taken at gate G4, on evidence.
 
-## Planned Features
-- AI market analysis
-- Trading journal
-- Strategy backtesting
-- Risk management dashboard
-- Economic calendar integration
-- Alerts and notifications
-- Performance analytics
+## Non-negotiable rules
 
-## Current platform
-- .NET 9 modular monolith with Clean Architecture, DDD, and CQRS boundaries.
-- PostgreSQL with EF Core and pgvector for KnowledgeHub persistence and semantic search.
-- Docker Compose for local infrastructure and Testcontainers for PostgreSQL integration tests.
-- Provider-agnostic AI contracts; concrete providers stay outside core modules.
-- Provider-neutral identity and authorization foundations with JWT resource-server validation,
-  scoped PostgreSQL API keys, tenant resolution and repository-level ownership filters.
-- Provider-neutral OpenTelemetry observability with correlated traces, bounded metrics,
-  redacted health probes, optional OTLP export, Prometheus exposition and local Grafana assets.
-- Provider-neutral broker execution contracts with simulation-only in-memory execution,
-  PostgreSQL idempotency, audit and read-only reconciliation; no live connector is included.
-- GitHub Actions with centralized package versions, dependency checks, Release build, tests, and coverage.
+These rules are enforced in code and covered by tests. No configuration, agent or prompt can lift them.
+
+- **The AI never sends orders.** Agents propose; a deterministic risk engine decides; only the broker module talks to the broker, and only with a stored, single-use risk approval.
+- **Every order has a stop loss**, checked from the API down to the MT5 Expert Advisor ([ADR-0023](docs/adr/ADR-0023-mandatory-stop-loss.md)).
+- **An order can never exceed what the risk engine approved**: quantity, stop, side and instrument are re-checked against the stored approval ([ADR-0024](docs/adr/ADR-0024-order-matches-risk-approval.md)).
+- **No martingale.** One position per instrument, a pause after a losing streak, and after a loss the next trade cannot risk more ([ADR-0027](docs/adr/ADR-0027-trading-discipline-and-order-kill-switch.md)).
+- **Risk is never raised to reach a broker's minimum volume.** If the capital cannot afford the minimum lot, including spread and commission, the trade is refused ([ADR-0026](docs/adr/ADR-0026-trading-costs-in-risk.md)).
+- **The kill switch stops every new order**, demo and live; an emergency stop needs an audited reactivation.
+- **Secrets never live in the code**: API keys and tokens come from environment variables or a secret store.
+
+The full chain, with every rejection code, is described in [Order safety chain](docs/safety/README.md).
+
+## Small capital as a design constraint
+
+The reference account is 100 USD. `RiskProfile.FromCapital` turns it into fixed limits: 1 USD per trade (1%), 3 USD per day (3%) and 10 USD of drawdown (10%), with trading costs required and the discipline rules on. Many XAUUSD setups will be refused at this size; that is the intended behaviour, not a bug.
+
+## Where we are (December 2026)
+
+| Gate | Scope | Status |
+| --- | --- | --- |
+| G1 | Repository stabilised, risk engine hardened, execution chain secured (epics E1 to E3) | Specs 001 to 005 merged; documentation and single-user mode in progress |
+| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Not started |
+| G3 | Advisory AI agents (OpenAI and Claude through Microsoft Agent Framework), Blazor dashboard, real-time paper trading (E8 to E10) | Not started |
+| G4 | Compare simulated and observed results on the demo account, then decide on live trading (E11) | Not started |
+
+What exists today: a .NET 9 modular monolith with a deterministic risk engine, trading plans, paper trading, a provider-neutral broker layer, a demo-only MT5 bridge (MQL5 Expert Advisor 2.1), the live safety gate and kill switch, identity, observability and an AI orchestration layer. What is missing: a real market data source, the backtester, the Python quant engine, concrete agents and the Blazor UI. See [the roadmap](docs/product/ROADMAP.md).
+
+Each feature is specified with Spec Kit in [`specs/`](specs/), decided in an [ADR](docs/adr/), developed and tested on its own, and merged through its own pull request.
+
+## Stack
+
+- .NET 9 modular monolith with Clean Architecture, DDD and CQRS boundaries; `TreatWarningsAsErrors`, central package versions.
+- PostgreSQL with EF Core and pgvector; Testcontainers for integration tests.
+- MetaTrader 5: today through the TradeMind Terminal Bridge and its MQL5 Expert Advisor (demo only); next through a Python service using the `MetaTrader5` package for data and orders, with the Expert Advisor kept as fallback.
+- Provider-neutral AI contracts (OpenAI and Claude planned behind them), OpenTelemetry, Docker Compose, GitHub Actions.
 
 ## Getting Started
 The architecture and engineering baseline is documented in [docs/architecture](docs/architecture/README.md).
@@ -47,7 +62,7 @@ The versioned analytical routes are documented in [docs/api](docs/api/README.md)
 
 Observability conventions, exporters, health probes and local dashboards are documented in [docs/observability](docs/observability/README.md). Prometheus metrics are exposed at `/metrics` when enabled; OTLP export remains optional and disabled by default.
 
-Broker contracts, execution safety, idempotency and future adapter boundaries are documented in [docs/brokers](docs/brokers/README.md). Sprint 28 ships no broker SDK, credentials or live order execution.
+Broker contracts, execution safety, idempotency and adapter boundaries are documented in [docs/brokers](docs/brokers/README.md). The MT5 path is demo-only: live execution stays blocked until gate G4.
 
 ## License
 MIT

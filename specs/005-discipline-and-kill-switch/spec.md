@@ -1,6 +1,6 @@
 # Spec 005 — Anti-martingale, discipline et kill switch sur chaque ordre
 
-- **Statut :** partie 1 implémentée (en revue)
+- **Statut :** partie 1 implémentée (PR 39 fusionnée), partie 2 à venir
 - **Epic :** E3 — Sécuriser la chaîne d'exécution
 - **Dépend de :** spec 004
 

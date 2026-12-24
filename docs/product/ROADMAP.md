@@ -1,8 +1,25 @@
 # Roadmap
 
+## TradeMind AI Lab (from December 2026)
+
+The product goal is now research and validation of systematic trading on XAUUSD and BTCUSD, with live trading decided only on evidence. Work is grouped in eleven epics behind four gates; a gate opens only when the previous epics are done.
+
+| Gate | Epics | Done when |
+| --- | --- | --- |
+| G1 | E1 Stabilise the repository, E2 Harden the risk engine, E3 Secure the execution chain | Stop loss mandatory, orders bound to stored risk approvals, risk engine independent of AI, costs in sizing, 100 USD profile, anti-martingale and kill switch on every order (specs 001 to 005, merged); documentation and single-user mode |
+| G2 | E4 Collect market data (MT5 through Python), E5 Data quality, E6 Backtest with real costs, E7 Statistical validation (walk-forward, in-sample / out-of-sample) | A strategy shows a statistically significant edge after costs, or is dropped |
+| G3 | E8 Advisory AI agents (OpenAI and Claude, Microsoft Agent Framework), E9 Blazor dashboard, E10 Real-time paper trading | Paper results match the backtest within agreed bounds |
+| G4 | E11 Compare simulated and observed results on the demo account, prepare the decision | The operator decides, with evidence, whether to trade live |
+
+Rules that hold at every gate are listed in the [README](../../README.md#non-negotiable-rules) and enforced by the [order safety chain](../safety/README.md). Specs live in [`specs/`](../../specs/).
+
+## Earlier phases (platform foundation)
+
+The phases below built the platform that TradeMind AI Lab starts from. They are kept for history.
+
 This roadmap describes a coherent product path. It is ordered by dependency and product maturity, not by final release names.
 
-## Phase 1: KnowledgeHub
+### Phase 1: KnowledgeHub
 
 Build the durable knowledge foundation.
 
@@ -13,7 +30,7 @@ Build the durable knowledge foundation.
 - Add support for additional source types such as PDF, websites, YouTube, podcasts, broker rules, prop firm rules, CSV, Excel, JSON, and images.
 - Improve source status, failures, deduplication, and reprocessing.
 
-## Phase 2: AI Providers
+### Phase 2: AI Providers
 
 Introduce production AI provider integrations behind abstractions.
 
@@ -33,7 +50,7 @@ Introduce production AI provider integrations behind abstractions.
 - Add retry, timeout, rate-limit, and observability patterns.
 - Support provider swapping for cost, quality, or compliance.
 
-## Phase 3: Memory Engine
+### Phase 3: Memory Engine
 
 Build conversation memory for AI sessions.
 
@@ -44,7 +61,7 @@ Build conversation memory for AI sessions.
 - Replace in-memory storage with PostgreSQL persistence when retention and privacy rules are finalized.
 - Keep sensitive trading data governed by explicit retention rules.
 
-## Phase 4: Trading Journal
+### Phase 4: Trading Journal
 
 Capture trading decisions and outcomes.
 
@@ -54,7 +71,7 @@ Capture trading decisions and outcomes.
 - Prepare analytics for behavior and process quality.
 - Map an authorized journal read model into the existing immutable Coaching and Analytics contracts when persistence ownership, retention, and deletion policies are approved.
 
-## Phase 5: AI Coach
+### Phase 5: AI Coach
 
 Use journal and knowledge context to provide coaching.
 
@@ -68,7 +85,7 @@ Use journal and knowledge context to provide coaching.
 - Deliver deterministic multi-trade journal analytics for descriptive aggregates, historical R drawdown, streaks, UTC cohorts, setup consistency, behavior trends, risk drift, observed post-outcome associations, score evolution, and data quality.
 - Offer `journal-analysis` `1.0.0` only as optional narrative enrichment over deterministic analytics, with no prediction, causality, signal, market access, broker access, or Tool Engine.
 
-## Phase 6: Market Analysis
+### Phase 6: Market Analysis
 
 Add structured market context.
 
@@ -76,7 +93,7 @@ Add structured market context.
 - Support AI-assisted summaries with citations to source material.
 - Keep analysis separate from execution advice.
 
-## Phase 7: Strategy Builder
+### Phase 7: Strategy Builder
 
 Let users define and refine strategies.
 
@@ -84,7 +101,7 @@ Let users define and refine strategies.
 - Link strategy rules to KnowledgeHub evidence.
 - Version strategies over time.
 
-## Phase 8: Backtesting
+### Phase 8: Backtesting
 
 Validate strategies with historical data.
 
@@ -93,7 +110,7 @@ Validate strategies with historical data.
 - Report expectancy, drawdown, win rate, risk-adjusted metrics, and failure modes.
 - Compare strategy versions.
 
-## Phase 9: Risk Engine
+### Phase 9: Risk Engine
 
 Make risk constraints explicit.
 
@@ -103,7 +120,7 @@ Make risk constraints explicit.
 - Prop firm rule tracking.
 - Portfolio-level exposure.
 
-## Phase 10: Portfolio
+### Phase 10: Portfolio
 
 Provide account and portfolio views.
 
@@ -111,7 +128,7 @@ Provide account and portfolio views.
 - Track exposure and correlations.
 - Connect trading journal outcomes with risk metrics.
 
-## Phase 11: SaaS
+### Phase 11: SaaS
 
 Prepare for hosted multi-user operation.
 
@@ -121,7 +138,7 @@ Prepare for hosted multi-user operation.
 - Operational monitoring.
 - Data export and deletion.
 
-## Phase 12: Enterprise
+### Phase 12: Enterprise
 
 Support teams and institutional use cases.
 

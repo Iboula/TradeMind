@@ -55,6 +55,8 @@ Both sides enforce demo-only mode. `AllowLive`, a live environment, a live accou
 
 ## Related documents
 
+- [Demo account setup checklist](demo-account-setup.md)
+- [Order safety chain](../../safety/README.md)
 - [Architecture](architecture.md)
 - [Protocol](protocol.md)
 - [Security](security.md)
