@@ -4,6 +4,7 @@ using TradeMind.AI.RiskEngine.Domain;
 using TradeMind.AI.TradingDecisions.Domain;
 using TradeMind.Brokers.Application.Abstractions;
 using TradeMind.Brokers.Application.Execution;
+using TradeMind.Brokers.Application.LiveSafety;
 using TradeMind.Brokers.Application.Options;
 using TradeMind.Brokers.Domain;
 using TradeMind.Market.Abstractions;
@@ -132,10 +133,73 @@ public sealed class StopLossValidationTests
         }
     }
 
-    private static async Task<BrokerEligibilityResult> Validate(ConfigurableConnector connector, BrokerOrderRequest request, bool requirePlan = false, RiskAssessmentResult? risk = null)
+    // Spec 005: kill switches block every new order, whatever the execution mode.
+    [Theory]
+    [InlineData(KillSwitchScope.Global, KillSwitchKey.GlobalValue)]
+    [InlineData(KillSwitchScope.Tenant, "tenant")]
+    [InlineData(KillSwitchScope.Broker, "simulation")]
+    [InlineData(KillSwitchScope.Account, "account")]
+    [InlineData(KillSwitchScope.Instrument, "xauusd")]
+    [InlineData(KillSwitchScope.ExecutionSession, "session")]
+    public async Task Active_kill_switch_on_any_order_scope_blocks_the_order(KillSwitchScope scope, string value)
+    {
+        var killSwitches = TestKillSwitches.Clear();
+        await killSwitches.EnableAsync(new KillSwitchKey(scope, value), "operator", "test");
+        var connector = new ConfigurableConnector();
+
+        var result = await Validate(connector, Request(BrokerOrderType.Limit, BrokerOrderSide.Buy, 2000m, null, 1990m), killSwitches: killSwitches);
+
+        Assert.False(result.IsEligible);
+        Assert.Equal("KILL_SWITCH_ACTIVE", result.Error?.Code);
+        Assert.Equal(BrokerErrorCategory.Authorization, result.Error!.Category);
+        Assert.Equal(0, connector.InstrumentCalls);
+    }
+
+    [Fact]
+    public async Task Emergency_stop_takes_precedence_and_survives_an_ordinary_disable()
+    {
+        var killSwitches = TestKillSwitches.Clear();
+        await killSwitches.EnableAsync(new KillSwitchKey(KillSwitchScope.Instrument, "XAUUSD"), "operator", "test");
+        await killSwitches.EmergencyStopAsync(new KillSwitchKey(KillSwitchScope.Account, "account"), "operator", "drawdown");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => killSwitches.DisableAsync(new KillSwitchKey(KillSwitchScope.Account, "account"), "bot", "auto resume"));
+
+        var result = await Validate(new ConfigurableConnector(), Request(BrokerOrderType.Limit, BrokerOrderSide.Buy, 2000m, null, 1990m), killSwitches: killSwitches);
+
+        Assert.Equal("EMERGENCY_STOP_ACTIVE", result.Error?.Code);
+    }
+
+    [Fact]
+    public async Task Operator_emergency_stop_blocks_the_next_order_until_an_audited_reactivation()
+    {
+        var killSwitches = TestKillSwitches.Clear();
+        var operators = new InMemoryOperatorActionService(killSwitches, TimeProvider.System, new NoOpAudit());
+        await operators.ApplyAsync(new OperatorActionRequest("action-1", OperatorActionType.EmergencyStop, "tenant", "operator", "BrokerOperator", "tenant=tenant", "Manual stop"));
+        var request = Request(BrokerOrderType.Limit, BrokerOrderSide.Buy, 2000m, null, 1990m);
+
+        var blocked = await Validate(new ConfigurableConnector(), request, killSwitches: killSwitches);
+        await killSwitches.ReactivateEmergencyStoppedAsync(new KillSwitchKey(KillSwitchScope.Tenant, "tenant"), "operator", "Reviewed", explicitlyAudited: true);
+        var resumed = await Validate(new ConfigurableConnector(), request, killSwitches: killSwitches);
+
+        Assert.Equal("EMERGENCY_STOP_ACTIVE", blocked.Error?.Code);
+        Assert.True(resumed.IsEligible, resumed.Error?.Code);
+    }
+
+    [Fact]
+    public async Task Missing_or_failing_kill_switch_store_fails_closed()
+    {
+        var request = Request(BrokerOrderType.Limit, BrokerOrderSide.Buy, 2000m, null, 1990m);
+
+        var missing = await Validate(new ConfigurableConnector(), request, killSwitches: null, withKillSwitches: false);
+        var failing = await Validate(new ConfigurableConnector(), request, killSwitches: new FailingKillSwitchStore());
+
+        Assert.Equal("KILL_SWITCH_UNAVAILABLE", missing.Error?.Code);
+        Assert.Equal("KILL_SWITCH_UNAVAILABLE", failing.Error?.Code);
+    }
+
+    private static async Task<BrokerEligibilityResult> Validate(ConfigurableConnector connector, BrokerOrderRequest request, bool requirePlan = false, RiskAssessmentResult? risk = null, IKillSwitchStore? killSwitches = null, bool withKillSwitches = true)
     {
         var options = Microsoft.Extensions.Options.Options.Create(new BrokerOptions { Enabled = true, RequireTradingPlanAndRiskApproval = requirePlan });
-        var validator = new BrokerExecutionValidator(new BrokerAuthorizationPolicy(options), new FixedClock(), options);
+        var validator = new BrokerExecutionValidator(new BrokerAuthorizationPolicy(options), new FixedClock(), options, killSwitchStore: withKillSwitches ? killSwitches ?? TestKillSwitches.Clear() : null);
         var context = new BrokerExecutionContext(true, "actor", "User", "tenant", "org", [BrokerPermissionNames.ExecuteSimulation], "session", "corr");
         return await validator.ValidateAsync(context, new BrokerOrderExecutionCommand(request, null, risk, BrokerExecutionMode.Simulation), connector, CancellationToken.None);
     }
@@ -160,6 +224,20 @@ public sealed class StopLossValidationTests
     }
 
     private sealed class FixedClock : IBrokerClock { public DateTimeOffset UtcNow => new(2026, 1, 1, 0, 0, 1, TimeSpan.Zero); }
+
+    private sealed class NoOpAudit : ICriticalAuditWriter
+    {
+        public Task WriteAsync(CriticalAuditEntry entry, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class FailingKillSwitchStore : IKillSwitchStore
+    {
+        public Task<KillSwitchSnapshot> GetAsync(KillSwitchKey key, CancellationToken cancellationToken = default) => throw new TimeoutException("store down");
+        public Task<KillSwitchSnapshot> DisableAsync(KillSwitchKey key, string actorId, string reason, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<KillSwitchSnapshot> EnableAsync(KillSwitchKey key, string actorId, string reason, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<KillSwitchSnapshot> EmergencyStopAsync(KillSwitchKey key, string actorId, string reason, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<KillSwitchSnapshot> ReactivateEmergencyStoppedAsync(KillSwitchKey key, string actorId, string reason, bool explicitlyAudited, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
 
     private sealed class ConfigurableConnector : IBrokerConnector
     {

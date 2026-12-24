@@ -6,4 +6,4 @@
 - [x] T4 — Refus explicite pour capital insuffisant, sans relever le risque
 - [x] T5 — Tests `TradingCostSizingTests`
 - [x] T6 — ADR-0026, README du moteur de risque
-- [ ] T7 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T7 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR 38 fusionnée le 22 décembre 2026)

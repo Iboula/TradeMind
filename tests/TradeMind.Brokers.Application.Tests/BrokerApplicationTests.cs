@@ -116,7 +116,7 @@ public sealed class BrokerApplicationTests
         var options = Microsoft.Extensions.Options.Options.Create(new BrokerOptions { Enabled = true, RequireTradingPlanAndRiskApproval = requirePlan, AllowDemoExecution = false, MaximumConcurrentExecutions = 2 });
         var clock = new FixedClock();
         var authorization = new BrokerAuthorizationPolicy(options);
-        return new BrokerExecutionService(registry, new BrokerExecutionValidator(authorization, clock, options), authorization, new InMemoryBrokerIdempotencyStore(), new NoOpBrokerExecutionRecordWriter(), new RecordingAudit(), clock, new NoOpTelemetry(), new NoOpMetrics(), options, NullLogger<BrokerExecutionService>.Instance);
+        return new BrokerExecutionService(registry, new BrokerExecutionValidator(authorization, clock, options, killSwitchStore: TestKillSwitches.Clear()), authorization, new InMemoryBrokerIdempotencyStore(), new NoOpBrokerExecutionRecordWriter(), new RecordingAudit(), clock, new NoOpTelemetry(), new NoOpMetrics(), options, NullLogger<BrokerExecutionService>.Instance);
     }
 
     private static BrokerExecutionContext Context(string permission, string? confirmation = null, string tenant = "tenant") => new(true, "actor", "User", tenant, "org", [permission], "session", "corr", confirmation);

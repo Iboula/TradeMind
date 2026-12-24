@@ -197,7 +197,7 @@ public sealed class RiskApprovalMatchTests
     {
         var approval = Approval.Long();
         var options = Microsoft.Extensions.Options.Options.Create(new BrokerOptions { Enabled = true, RequireTradingPlanAndRiskApproval = true });
-        var validator = new BrokerExecutionValidator(new BrokerAuthorizationPolicy(options), new FixedClock(), options);
+        var validator = new BrokerExecutionValidator(new BrokerAuthorizationPolicy(options), new FixedClock(), options, killSwitchStore: TestKillSwitches.Clear());
 
         var result = await validator.ValidateAsync(Context(), new BrokerOrderExecutionCommand(Request(approval), approval.Plan, approval.Risk, BrokerExecutionMode.Simulation), new TestConnector(0.10m), CancellationToken.None);
 
@@ -357,7 +357,7 @@ public sealed class RiskApprovalMatchTests
         var connector = new TestConnector(0.10m);
         var clock = new FixedClock();
         var authorization = new BrokerAuthorizationPolicy(options);
-        var service = new BrokerExecutionService(new BrokerConnectorRegistry([connector]), new BrokerExecutionValidator(authorization, clock, options, approvalStore: store), authorization,
+        var service = new BrokerExecutionService(new BrokerConnectorRegistry([connector]), new BrokerExecutionValidator(authorization, clock, options, approvalStore: store, killSwitchStore: TestKillSwitches.Clear()), authorization,
             new InMemoryBrokerIdempotencyStore(), new NoOpBrokerExecutionRecordWriter(), audit ?? new RecordingAudit(), clock, new NoOpTelemetry(), new NoOpMetrics(), options,
             NullLogger<BrokerExecutionService>.Instance, riskApprovalStore: store);
         return (service, connector, store);
@@ -397,7 +397,7 @@ public sealed class RiskApprovalMatchTests
             store = registered;
         }
 
-        var validator = new BrokerExecutionValidator(new BrokerAuthorizationPolicy(options), new FixedClock(), options, approvalStore: store);
+        var validator = new BrokerExecutionValidator(new BrokerAuthorizationPolicy(options), new FixedClock(), options, approvalStore: store, killSwitchStore: TestKillSwitches.Clear());
         return await validator.ValidateAsync(Context(), new BrokerOrderExecutionCommand(request, commandPlan ?? approval.Plan, commandRisk ?? approval.Risk, BrokerExecutionMode.Simulation), new TestConnector(minimumStopDistance), CancellationToken.None);
     }
 

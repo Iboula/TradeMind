@@ -14,7 +14,8 @@ public sealed class BrokerExecutionValidator(
     IBrokerClock clock,
     IOptions<BrokerOptions> options,
     ILiveTradingSafetyGate? liveSafetyGate = null,
-    IRiskApprovalStore? approvalStore = null)
+    IRiskApprovalStore? approvalStore = null,
+    IKillSwitchStore? killSwitchStore = null)
 {
     public async Task<BrokerEligibilityResult> ValidateAsync(
         BrokerExecutionContext context,
@@ -39,6 +40,8 @@ public sealed class BrokerExecutionValidator(
         if (request.StopLoss is null) return Reject("STOP_LOSS_REQUIRED", BrokerErrorCategory.Validation, "A stop loss is required to open a position.", context, request);
         if (command.RequestedMode == BrokerExecutionMode.Live && !connector.Descriptor.SupportsLive) return Reject("LIVE_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The connector does not support live trading.", context, request);
         if (command.RequestedMode == BrokerExecutionMode.Demo && !connector.Descriptor.SupportsDemo) return Reject("DEMO_UNSUPPORTED", BrokerErrorCategory.UnsupportedCapability, "The connector does not support demo trading.", context, request);
+        var killSwitchRejection = await ValidateKillSwitchesAsync(context, request, cancellationToken).ConfigureAwait(false);
+        if (killSwitchRejection is not null) return killSwitchRejection;
 
         RiskApproval? approval = null;
         if (options.Value.RequireTradingPlanAndRiskApproval)
@@ -125,6 +128,31 @@ public sealed class BrokerExecutionValidator(
         }
 
         return BrokerEligibilityResult.Success();
+    }
+
+    // Spec 005: every new order, demo or live, is blocked by any active kill switch on its scopes. Fails closed.
+    private async Task<BrokerEligibilityResult?> ValidateKillSwitchesAsync(BrokerExecutionContext context, BrokerOrderRequest request, CancellationToken cancellationToken)
+    {
+        if (killSwitchStore is null) return Reject("KILL_SWITCH_UNAVAILABLE", BrokerErrorCategory.ConnectorUnavailable, "The kill switch state cannot be verified.", context, request);
+        KillSwitchSnapshot? active = null;
+        try
+        {
+            foreach (var key in KillSwitchKey.ForOrder(request.TenantId ?? context.TenantId, request.ConnectorId.Value, request.AccountId.Value, request.Instrument, request.ExecutionSessionId))
+            {
+                var snapshot = await killSwitchStore.GetAsync(key, cancellationToken).ConfigureAwait(false);
+                if (snapshot.State == KillSwitchState.EmergencyStopped) { active = snapshot; break; }
+                if (snapshot.State == KillSwitchState.Enabled) active ??= snapshot;
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return Reject("KILL_SWITCH_UNAVAILABLE", BrokerErrorCategory.ConnectorUnavailable, "The kill switch state cannot be verified.", context, request);
+        }
+
+        if (active is null) return null;
+        return active.State == KillSwitchState.EmergencyStopped
+            ? Reject("EMERGENCY_STOP_ACTIVE", BrokerErrorCategory.Authorization, $"Trading is emergency-stopped (scope: {active.Key.Scope}). Only an audited reactivation can resume it.", context, request)
+            : Reject("KILL_SWITCH_ACTIVE", BrokerErrorCategory.Authorization, $"A kill switch is active (scope: {active.Key.Scope}).", context, request);
     }
 
     // Spec 002: the order may only carry what the risk engine approved, never more.
