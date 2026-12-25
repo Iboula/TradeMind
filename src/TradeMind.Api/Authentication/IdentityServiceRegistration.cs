@@ -28,7 +28,10 @@ public static class IdentityServiceRegistration
         var identity = configuration.GetSection(IdentityOptions.SectionName).Get<IdentityOptions>() ?? new IdentityOptions();
         if (environment.IsProduction() && (!identity.Enabled || identity.Development.EnableTestAuthentication || identity.Development.EnableSignedDeveloperTokens))
             throw new InvalidOperationException("Production requires real identity authentication and forbids development authentication.");
-        if (identity.Enabled && identity.ApiKeys.Enabled && string.IsNullOrWhiteSpace(configuration.GetConnectionString("Identity")) && !environment.IsEnvironment("Test"))
+        var singleUser = identity.SingleUser;
+        if (singleUser.Enabled)
+            services.AddSingleton(CreateSingleUserCredential(identity, configuration, environment));
+        if (identity.Enabled && identity.ApiKeys.Enabled && !singleUser.Enabled && string.IsNullOrWhiteSpace(configuration.GetConnectionString("Identity")) && !environment.IsEnvironment("Test"))
             throw new InvalidOperationException("An Identity PostgreSQL connection string is required when API key authentication is enabled.");
 
         var authentication = services.AddAuthentication(options =>
@@ -38,8 +41,12 @@ public static class IdentityServiceRegistration
         })
         .AddPolicyScheme(IdentityAuthenticationDefaults.PolicyScheme, "TradeMind identity", options =>
         {
-            options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey(identity.ApiKeys.HeaderName)
-                ? IdentityAuthenticationDefaults.ApiKeyScheme
+            options.ForwardDefaultSelector = context => singleUser.Enabled
+                ? identity.Development.EnableTestAuthentication && context.Request.Headers.ContainsKey("X-TradeMind-Test-Actor")
+                    ? "TradeMind.Test"
+                    : IdentityAuthenticationDefaults.SingleUserScheme
+                : context.Request.Headers.ContainsKey(identity.ApiKeys.HeaderName)
+                    ? IdentityAuthenticationDefaults.ApiKeyScheme
                 : identity.Development.EnableTestAuthentication && context.Request.Headers.ContainsKey("X-TradeMind-Test-Actor")
                     ? "TradeMind.Test"
                 : IdentityAuthenticationDefaults.JwtScheme;
@@ -48,6 +55,8 @@ public static class IdentityServiceRegistration
         .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(IdentityAuthenticationDefaults.ApiKeyScheme, _ => { });
         if (environment.IsEnvironment("Test") && identity.Development.EnableTestAuthentication)
             authentication.AddScheme<TestAuthenticationOptions, TestAuthenticationHandler>("TradeMind.Test", _ => { });
+        if (singleUser.Enabled)
+            authentication.AddScheme<SingleUserAuthenticationOptions, SingleUserAuthenticationHandler>(IdentityAuthenticationDefaults.SingleUserScheme, _ => { });
 
         services.AddAuthorization(options =>
         {
@@ -99,6 +108,28 @@ public static class IdentityServiceRegistration
             }
         });
         return services;
+    }
+
+    // Spec 006: single-user mode is for a local machine only, must keep authorization on, and needs a strong local key.
+    private static SingleUserCredential CreateSingleUserCredential(IdentityOptions identity, IConfiguration configuration, IWebHostEnvironment environment)
+    {
+        var singleUser = identity.SingleUser;
+        if (environment.IsProduction())
+            throw new InvalidOperationException("Single-user mode is for local use and is not allowed in Production.");
+        if (!identity.Enabled)
+            throw new InvalidOperationException("Single-user mode requires TradeMind:Identity:Enabled=true so that every endpoint stays protected.");
+        if (string.IsNullOrWhiteSpace(singleUser.ApiKeyConfigurationKey))
+            throw new InvalidOperationException("TradeMind:Identity:SingleUser:ApiKeyConfigurationKey must name the configuration entry that holds the local API key.");
+        var key = configuration[singleUser.ApiKeyConfigurationKey];
+        if (string.IsNullOrWhiteSpace(key) || key.Trim().Length < SingleUserIdentityOptions.MinimumApiKeyLength)
+            throw new InvalidOperationException($"Single-user mode needs a local API key of at least {SingleUserIdentityOptions.MinimumApiKeyLength} characters in '{singleUser.ApiKeyConfigurationKey}' (user-secrets or environment variable).");
+        foreach (var value in new[] { singleUser.ActorId, singleUser.OrganizationId, singleUser.TenantId, singleUser.DisplayName })
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                throw new InvalidOperationException("Single-user actor, organization, tenant and display name must be set.");
+        }
+
+        return new SingleUserCredential(key);
     }
 
     private static void ConfigureJwt(JwtBearerOptions options, IdentityOptions identity)

@@ -26,7 +26,7 @@ The reference account is 100 USD. `RiskProfile.FromCapital` turns it into fixed 
 
 | Gate | Scope | Status |
 | --- | --- | --- |
-| G1 | Repository stabilised, risk engine hardened, execution chain secured (epics E1 to E3) | Specs 001 to 005 merged; documentation and single-user mode in progress |
+| G1 | Repository stabilised, risk engine hardened, execution chain secured (epics E1 to E3) | Specs 001 to 006 done (006, single-user mode, in review) |
 | G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Not started |
 | G3 | Advisory AI agents (OpenAI and Claude through Microsoft Agent Framework), Blazor dashboard, real-time paper trading (E8 to E10) | Not started |
 | G4 | Compare simulated and observed results on the demo account, then decide on live trading (E11) | Not started |
@@ -57,6 +57,8 @@ optimistic concurrency, audit, outbox, durable idempotency and replay manifests.
 ```powershell
 dotnet run --project src/TradeMind.Api/TradeMind.Api.csproj
 ```
+
+To run it alone on your machine, without JWT or tenant set-up, use [single-user mode](docs/identity/single-user.md): set `TRADEMIND_LOCAL_API_KEY` and start with `ASPNETCORE_ENVIRONMENT=SingleUser`.
 
 The versioned analytical routes are documented in [docs/api](docs/api/README.md). OpenAPI is served at `/openapi/v1.json` outside Production when enabled and declares JWT bearer plus `X-TradeMind-Api-Key` schemes. Process liveness is available at `/health/live`; configured dependency readiness is available at `/health/ready`. Identity operations and their security boundaries are documented in [docs/identity](docs/identity/README.md). Test authentication is available only in the Test environment and is disabled by default.
 
