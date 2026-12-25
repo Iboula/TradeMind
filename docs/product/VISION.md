@@ -12,11 +12,13 @@ The product helps traders capture knowledge, analyze markets, validate strategie
 - Treat risk management as a first-class product area.
 - Keep AI providers abstract so the platform can evolve with model quality, cost, and compliance needs.
 
+## TradeMind AI Lab (December 2026)
+
+The platform now serves one goal: find out, with statistics and real costs, whether a systematic strategy on XAUUSD or BTCUSD has an edge, and only then let it trade, first on paper, then on a demo account. A deterministic risk engine decides every trade; AI agents analyse, explain and propose, and never send orders. A 100 USD account is the design reference, so the system must refuse what such a capital cannot afford rather than take more risk. See the [roadmap](ROADMAP.md) and the [order safety chain](../safety/README.md).
+
 ## Current foundation
 
-The current implemented foundation is KnowledgeHub. It ingests text and Markdown sources, fragments content, generates deterministic embeddings through an abstraction, stores source and fragment data in PostgreSQL with pgvector, and supports semantic search.
-
-This creates the base for memory, AI coach context, strategy research, and domain-specific retrieval.
+The platform already provides KnowledgeHub, AI orchestration, a deterministic risk engine, trading plans, paper trading, a provider-neutral broker layer with a demo-only MT5 bridge, the live safety gate and kill switch, identity and observability. Market data, backtesting, the Python quant engine, concrete agents and the Blazor UI are the next steps.
 
 ## Long-term direction
 
@@ -29,4 +31,4 @@ TradeMind should become a modular trading intelligence workspace:
 - Market Analysis for structured context.
 - Strategy Builder and Backtesting for validation.
 - Risk Engine and Portfolio views for capital discipline.
-- SaaS and Enterprise capabilities for teams, permissions, billing, audit, and compliance.
+- SaaS and Enterprise capabilities for teams, permissions, billing, audit, and compliance (kept available, but TradeMind AI Lab runs in single-user mode first).

@@ -17,3 +17,5 @@ flowchart LR
 ```
 
 Les modes `Demo` et `Live` sont des contrats seulement. Le mode Live est désactivé par configuration et aucun connecteur réel n’est livré.
+
+For the end-to-end list of guards an order passes, from the risk engine to the MT5 Expert Advisor, see [Order safety chain](../safety/README.md). To prepare a demo account, see [Demo account setup checklist](mt5-bridge/demo-account-setup.md).
