@@ -12,6 +12,27 @@ public sealed class IdentityOptions
     public TenantIdentityOptions Tenancy { get; set; } = new();
     public DevelopmentIdentityOptions Development { get; set; } = new();
     public RateLimitIdentityOptions RateLimiting { get; set; } = new();
+    public SingleUserIdentityOptions SingleUser { get; set; } = new();
+}
+
+/// <summary>
+/// Local single-user mode (spec 006): one fixed actor and tenant, authenticated by a local API key
+/// read from configuration (user-secrets or an environment variable), with no JWT issuer and no
+/// identity database. Live broker execution is never granted in this mode.
+/// </summary>
+public sealed class SingleUserIdentityOptions
+{
+    public const int MinimumApiKeyLength = 32;
+
+    public bool Enabled { get; set; }
+
+    /// <summary>Name of the configuration entry that holds the local API key; never the key itself.</summary>
+    public string ApiKeyConfigurationKey { get; set; } = "TRADEMIND_LOCAL_API_KEY";
+
+    public string ActorId { get; set; } = "local-trader";
+    public string DisplayName { get; set; } = "Local trader";
+    public string OrganizationId { get; set; } = "local";
+    public string TenantId { get; set; } = "local";
 }
 
 public sealed class JwtIdentityOptions

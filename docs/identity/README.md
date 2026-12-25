@@ -21,6 +21,7 @@ keys, resolves the tenant, applies policies and maps failures to ProblemDetails.
 - [Authorization](authorization.md)
 - [Multi-tenancy](multitenancy.md)
 - [Audit and rate limiting](audit-rate-limiting.md)
+- [Single-user mode](single-user.md)
 
 Identity PostgreSQL migrations are applied through the normal infrastructure
 migration process. No seed user, password, token, API key or secret is committed.

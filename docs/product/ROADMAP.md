@@ -6,7 +6,7 @@ The product goal is now research and validation of systematic trading on XAUUSD 
 
 | Gate | Epics | Done when |
 | --- | --- | --- |
-| G1 | E1 Stabilise the repository, E2 Harden the risk engine, E3 Secure the execution chain | Stop loss mandatory, orders bound to stored risk approvals, risk engine independent of AI, costs in sizing, 100 USD profile, anti-martingale and kill switch on every order (specs 001 to 005, merged); documentation and single-user mode |
+| G1 | E1 Stabilise the repository, E2 Harden the risk engine, E3 Secure the execution chain | Stop loss mandatory, orders bound to stored risk approvals, risk engine independent of AI, costs in sizing, 100 USD profile, anti-martingale and kill switch on every order documentation refreshed (specs 001 to 005 and docs merged); single-user mode (spec 006) |
 | G2 | E4 Collect market data (MT5 through Python), E5 Data quality, E6 Backtest with real costs, E7 Statistical validation (walk-forward, in-sample / out-of-sample) | A strategy shows a statistically significant edge after costs, or is dropped |
 | G3 | E8 Advisory AI agents (OpenAI and Claude, Microsoft Agent Framework), E9 Blazor dashboard, E10 Real-time paper trading | Paper results match the backtest within agreed bounds |
 | G4 | E11 Compare simulated and observed results on the demo account, prepare the decision | The operator decides, with evidence, whether to trade live |
