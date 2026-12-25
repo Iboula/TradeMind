@@ -74,3 +74,13 @@ pgdata/
 node_modules/
 dist/
 .cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# Exported market data (spec 007): large and broker-specific, never committed
+data/

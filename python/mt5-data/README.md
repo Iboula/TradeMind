@@ -1,0 +1,64 @@
+# TradeMind MT5 data service
+
+Read-only export of MetaTrader 5 market data for TradeMind AI Lab (spec 007, [ADR-0029](../../docs/adr/ADR-0029-python-mt5-data-export.md)). The service reads:
+
+- the real contract specification of a symbol (tick size, tick value, contract size, minimum lot, lot step, maximum lot, stops level, filling modes, currencies, swaps);
+- M1 and M5 bars, with the spread the broker recorded on each bar;
+- every tick (bid, ask, last, volume, flags), with its spread.
+
+It **never** sends, changes or closes an order; a test fails if order functions appear in the package. It stops with exit code 2 when the terminal is connected to anything other than a **demo** account.
+
+## Requirements
+
+- Windows with the MT5 terminal installed and logged in to the demo account (the `MetaTrader5` Python package only exists for Windows).
+- Python 3.11 or later.
+
+```powershell
+cd python/mt5-data
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e .
+```
+
+## Credentials
+
+The terminal session is used as is. To log in from the script instead, set environment variables in your session; they are never written to disk by the service:
+
+| Variable | Meaning |
+| --- | --- |
+| `MT5_LOGIN` | Demo account number (optional) |
+| `MT5_PASSWORD` | Demo account password (optional) |
+| `MT5_SERVER` | Broker server name (optional) |
+| `MT5_TERMINAL_PATH` | Path to `terminal64.exe` when several terminals are installed (optional) |
+
+## Usage
+
+```powershell
+trademind-mt5 specs --symbol XAUUSD-VIP --instrument XAUUSD
+trademind-mt5 bars  --symbol XAUUSD-VIP --instrument XAUUSD --timeframe M1 --from 2025-01-01 --to 2026-01-01
+trademind-mt5 bars  --symbol BTCUSD --timeframe M5 --from 2025-01-01 --to 2026-01-01
+trademind-mt5 ticks --symbol XAUUSD-VIP --instrument XAUUSD --from 2026-12-01 --to 2026-12-02
+trademind-mt5 verify data/mt5/XAUUSD_M1_20250101_20260101.manifest.json
+```
+
+`--to` is exclusive. Files go to `data/mt5/` by default (ignored by git).
+
+## Output
+
+Each dataset is a gzip CSV plus a manifest:
+
+- prices are **integer points** (`price / point`), so no float rounding reaches the backtests; the manifest gives `point`;
+- times are **broker server time** as MT5 returns it (epoch seconds for bars, milliseconds for ticks). The offset to real UTC is resolved by the data quality step;
+- the manifest records the requested range, first and last time, row count, columns and the SHA-256 of the data file. `verify` checks that the file still matches;
+- identical data produces byte-identical files.
+
+`<INSTRUMENT>_spec.json` holds the contract specification. MT5 does not expose the commission: take it from the broker's account conditions and record it with the specification.
+
+## Tests
+
+```powershell
+pip install -e ".[dev]"
+python -m pytest
+```
+
+The tests use a fake terminal, so they run on Linux and in CI without MT5.

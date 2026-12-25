@@ -5,7 +5,7 @@ This checklist takes a fresh MT5 demo account to the first protected demo order.
 ## 1. Account
 
 - Open or reuse an MT5 **demo** account at the broker. Note the server name and the exact symbol names (for example `XAUUSD`, `XAUUSD-VIP`, `BTCUSD`): brokers add suffixes.
-- In MT5, open each symbol's specification and record: tick size, tick value, contract size, minimum lot, lot step, stops level, typical and widest spread, and the commission per lot (round trip). The risk engine needs them for `InstrumentRiskSpecification` and `InstrumentTradingCosts`; they are never inferred from the symbol name.
+- In MT5, open each symbol's specification and record: tick size, tick value, contract size, minimum lot, lot step, stops level, typical and widest spread, and the commission per lot (round trip). The risk engine needs them for `InstrumentRiskSpecification` and `InstrumentTradingCosts`; they are never inferred from the symbol name. The [MT5 data service](../../../python/mt5-data/README.md) exports them: `trademind-mt5 specs --symbol <symbol>`.
 
 ## 2. Expert Advisor 2.1
 
