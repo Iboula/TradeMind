@@ -5,4 +5,4 @@
 - [x] T3 — Contrôles au démarrage (clé, identité activée, pas en Production)
 - [x] T4 — Permissions sans exécution réelle ni administration des clés
 - [x] T5 — Tests, ADR-0028, guide `docs/identity/single-user.md`
-- [ ] T6 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T6 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR 41 fusionnée le 25 décembre 2026)
