@@ -30,9 +30,27 @@ La rentabilité d'une stratégie ne peut être jugée que sur les vraies donnée
 - **S6** Le mot de passe n'apparaît dans aucun fichier écrit.
 - **S7** Le paquet ne contient ni `order_send`, ni `order_check`, ni `positions_get`.
 
+## Quoi (partie 2)
+
+- Module .NET `TradeMind.MarketHistory` : lecture des exports, stockage PostgreSQL, outil `trademind-market-history` (`check`, `spec`, `migrate`, `import`).
+- Un export est refusé s'il ne vient pas d'un compte démo, si son empreinte, ses colonnes ou son nombre de lignes ne correspondent pas au manifeste, si une barre est incohérente (bas > 0, ouverture et clôture entre bas et haut, spread positif ou nul), ou si les heures ne sont pas alignées sur l'unité de temps et strictement croissantes.
+- Import atomique : le même fichier deux fois n'ajoute rien ; deux exports qui se chevauchent n'ajoutent que les nouvelles barres ; une barre déjà stockée qui diffère est un conflit et rien n'est écrit.
+- Chaque barre stockée garde l'empreinte du fichier qui l'a apportée.
+- Les specs exportées remplissent `InstrumentRiskSpecification` et `InstrumentTradingCosts` (spread converti en ticks, commission aller-retour par lot à fournir, car MT5 ne la donne pas).
+- Chaîne de connexion uniquement par la variable d'environnement `TRADEMIND_MARKET_HISTORY_CONNECTION`.
+
+## Scénarios d'acceptation (partie 2)
+
+- **S8** Les fichiers produits par l'exporteur Python sont lus et importés tels quels.
+- **S9** Fichier altéré, compte réel, nom de fichier hors du dossier, lignes manquantes, barre incohérente, heure mal alignée ou en double : refus avec un code précis.
+- **S10** Le même fichier importé deux fois : `AlreadyImported`, aucune barre ajoutée.
+- **S11** Chevauchement identique : seules les nouvelles barres sont ajoutées.
+- **S12** Barre modifiée entre deux exports : `Conflict`, rien n'est écrit.
+- **S13** La base refuse une barre incohérente même sans passer par le lecteur.
+- **S14** Specs XAUUSD (tick 0,01, tick value 1 USD, spread 25 points, commission 7) : spécification de risque avec 25 ticks de spread et 7 USD de commission.
+
 ## Hors périmètre (parties suivantes)
 
-- Chargement dans PostgreSQL et lecture côté .NET.
+- Chargement des ticks dans PostgreSQL (ils restent en fichiers).
 - Conversion de l'heure serveur en UTC, détection des trous, doublons, prix aberrants et fermetures (FR-03, epic E5).
-- Remplir automatiquement `InstrumentRiskSpecification` et `InstrumentTradingCosts` à partir des specs exportées.
 - Ordres démo via Python (l'EA MQL5 reste la voie actuelle).

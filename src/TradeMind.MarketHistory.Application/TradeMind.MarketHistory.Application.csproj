@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\TradeMind.MarketHistory.Domain\TradeMind.MarketHistory.Domain.csproj" />
+    <ProjectReference Include="..\TradeMind.AI.RiskEngine.Domain\TradeMind.AI.RiskEngine.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

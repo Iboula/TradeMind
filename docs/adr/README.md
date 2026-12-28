@@ -24,6 +24,7 @@ An ADR should be added or updated when a decision affects architecture, persiste
 - [ADR-0014: Core Stabilization and Quality Gates](ADR-0014-core-stabilization.md)
 - [ADR-0015: API Host and Contract Isolation](ADR-0015-api-host-contract-isolation.md)
 - [ADR-0016: Execution Sessions and Durable Persistence](ADR-0016-execution-sessions-and-durable-persistence.md)
+- [ADR-0030: Verified Market History Store in PostgreSQL](ADR-0030-market-history-store.md)
 
 ## ADR format
 

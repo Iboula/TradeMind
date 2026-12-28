@@ -6,6 +6,10 @@
 - [x] T4 — Export CSV gzip, manifeste, `verify`
 - [x] T5 — Tests (12) et job CI Python
 - [x] T6 — ADR-0029, README
-- [ ] T7 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T7 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR #42)
 - [ ] T8 — Premier export réel sur la démo (par Ibrahima, sous Windows)
-- [ ] T9 — Partie 2 : chargement PostgreSQL et lecture .NET ; puis spec qualité (FR-03)
+- [x] T9 — Partie 2 : module `TradeMind.MarketHistory`, lecteur vérifié, stockage PostgreSQL, outil `trademind-market-history`
+- [x] T10 — Specs de contrat vers le moteur de risque (spread en ticks, commission)
+- [x] T11 — Tests (34 unitaires, 6 PostgreSQL), règles de dépendances, ADR-0030
+- [ ] T12 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [ ] T13 — Importer le premier export réel (après T8) ; puis spec qualité (FR-03)

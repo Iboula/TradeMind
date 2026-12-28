@@ -54,6 +54,20 @@ Each dataset is a gzip CSV plus a manifest:
 
 `<INSTRUMENT>_spec.json` holds the contract specification. MT5 does not expose the commission: take it from the broker's account conditions and record it with the specification.
 
+## Loading into PostgreSQL
+
+The .NET tool `trademind-market-history` (module `TradeMind.MarketHistory`, ADR-0030) checks the files again and loads the bars into PostgreSQL:
+
+```powershell
+$env:TRADEMIND_MARKET_HISTORY_CONNECTION = "Host=localhost;Database=trademind;Username=trademind;Password=..."
+dotnet run --project src/TradeMind.MarketHistory.Cli -- check   data/mt5/XAUUSD_M1_20250101_20260101.manifest.json
+dotnet run --project src/TradeMind.MarketHistory.Cli -- migrate
+dotnet run --project src/TradeMind.MarketHistory.Cli -- import  data/mt5/XAUUSD_M1_20250101_20260101.manifest.json
+dotnet run --project src/TradeMind.MarketHistory.Cli -- spec    data/mt5/XAUUSD_spec.json 7.00
+```
+
+`check` needs no database. `import` refuses an altered or non-demo file (exit code 2), skips a file already imported, adds only new bars when exports overlap, and refuses the whole file if a stored bar differs (exit code 3). `spec` shows the risk engine specification built from the contract and the round-trip commission per lot you give. The connection string is read only from the environment variable.
+
 ## Tests
 
 ```powershell

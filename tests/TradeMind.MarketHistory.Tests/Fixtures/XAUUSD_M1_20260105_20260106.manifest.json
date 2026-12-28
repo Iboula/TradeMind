@@ -1,0 +1,33 @@
+{
+  "broker_symbol": "XAUUSD-VIP",
+  "columns": [
+    "time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "tick_volume",
+    "spread",
+    "real_volume"
+  ],
+  "dataset": "bars",
+  "file": "XAUUSD_M1_20260105_20260106.csv.gz",
+  "first_time": "2026-01-05T00:00:00",
+  "generated_at": "2026-12-28T12:00:00+00:00",
+  "instrument": "XAUUSD",
+  "last_time": "2026-01-05T00:04:00",
+  "point": "0.01",
+  "price_unit": "points",
+  "requested_from": "2026-01-05T00:00:00+00:00",
+  "requested_to": "2026-01-06T00:00:00+00:00",
+  "rows": 5,
+  "schema_version": 1,
+  "sha256": "80dbaaa289d19c23bb013daf0db6099b08c09c9c46f8c28f2f8a32e9f9a6e3fb",
+  "source": {
+    "account": "demo",
+    "server": "Broker-Demo"
+  },
+  "time_basis": "broker_server_time",
+  "time_note": "MT5 returns broker server time encoded as UTC epoch; the offset to real UTC is resolved during data quality checks.",
+  "timeframe": "M1"
+}
