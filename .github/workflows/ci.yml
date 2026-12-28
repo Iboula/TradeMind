@@ -14,6 +14,27 @@ env:
   NUGET_XMLDOC_MODE: skip
 
 jobs:
+  python:
+    name: Python MT5 data service
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python/mt5-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+
+      - name: Test
+        run: python -m pytest
+
   quality:
     name: Restore, build, test and coverage
     runs-on: ubuntu-latest

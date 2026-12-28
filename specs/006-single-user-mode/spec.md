@@ -1,6 +1,6 @@
 # Spec 006 — Mode mono-utilisateur
 
-- **Statut :** implémentée (en revue)
+- **Statut :** implémentée (PR 41 fusionnée)
 - **Epic :** E1 — Stabiliser le dépôt (US-1.4)
 - **Dépend de :** aucune
 
