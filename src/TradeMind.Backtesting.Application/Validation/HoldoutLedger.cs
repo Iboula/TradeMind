@@ -13,6 +13,12 @@ public static class HoldoutLedger
 {
     public const decimal FamilyErrorRate = 0.05m;
 
+    /// <summary>
+    /// Families that were tuned and judged on September to December 2026 in spec 010: for them the reserved
+    /// period is not new, so they may not use it.
+    /// </summary>
+    public static readonly IReadOnlySet<string> SeenReservedPeriod = new HashSet<string>(StringComparer.Ordinal) { "donchian", "opening-range", "ema-pullback" };
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -32,6 +38,8 @@ public static class HoldoutLedger
     public static (int Trial, decimal Significance) Next(IReadOnlyList<HoldoutEntry> entries, string instrument, string strategy, string variant)
     {
         ArgumentNullException.ThrowIfNull(entries);
+        if (SeenReservedPeriod.Contains(strategy))
+            throw new InvalidOperationException($"{strategy} was tuned and judged on September to December 2026 (spec 010); the reserved period is not new for it.");
         if (entries.Any(entry => entry.Instrument == instrument && entry.Strategy == strategy && entry.Variant == variant))
             throw new InvalidOperationException($"{strategy} ({variant}) on {instrument} has already used the reserved period; it cannot be tested there again.");
         var trial = entries.Count(entry => entry.Instrument == instrument) + 1;

@@ -199,7 +199,7 @@ public static class Program
         foreach (var reason in report.Reasons) Console.WriteLine($"    - {reason}");
     }
 
-    /// <summary>Start of the reserved final period, in server time (spec 011, decided 2026-12-29).</summary>
+    /// <summary>Start of the reserved final period, in server time (spec 011, research protocol proposed on 2026-12-29).</summary>
     private const string DefaultHoldoutFrom = "2026-09-01";
 
     private static long ServerDay(string text) =>

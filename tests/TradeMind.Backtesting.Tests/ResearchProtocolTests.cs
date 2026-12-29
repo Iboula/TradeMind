@@ -15,15 +15,17 @@ public sealed class ResearchProtocolTests
     [Fact]
     public void EachUseOfTheReservedPeriodTightensTheThresholdAndAVariantGetsOnlyOneTry()
     {
-        var entries = new[] { Entry("BTCUSD", "donchian", "a"), Entry("BTCUSD", "rsi2-pullback", "b"), Entry("XAUUSD", "donchian", "a") };
+        var entries = new[] { Entry("BTCUSD", "rsi2-pullback", "a"), Entry("BTCUSD", "rsi2-pullback", "b"), Entry("XAUUSD", "rsi2-pullback", "a") };
 
         var (trial, significance) = HoldoutLedger.Next(entries, "BTCUSD", "squeeze-breakout", "c");
 
         Assert.Equal(3, trial);
         Assert.Equal(0.016667m, significance);
         Assert.Equal(600, HoldoutLedger.RandomRunsFor(significance));
-        Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next(entries, "BTCUSD", "donchian", "a"));
-        Assert.Equal((1, 0.05m), HoldoutLedger.Next([], "BTCUSD", "donchian", "a"));
+        Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next(entries, "BTCUSD", "rsi2-pullback", "a"));
+        Assert.Equal((1, 0.05m), HoldoutLedger.Next([], "BTCUSD", "squeeze-breakout", "a"));
+        // Families that already saw September to December 2026 in spec 010 are refused.
+        Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next([], "BTCUSD", "donchian", "a"));
     }
 
     [Fact]
@@ -66,6 +68,8 @@ public sealed class ResearchProtocolTests
     [Theory]
     [InlineData("squeeze-breakout")]
     [InlineData("rsi2-pullback")]
+    [InlineData("time-of-day")]
+    [InlineData("rsi2-calm")]
     public void TheNewStrategiesDoNotReadFutureBars(string name)
     {
         var bars = Wave(20_000);

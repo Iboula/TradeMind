@@ -87,7 +87,9 @@ public static class ReferenceStrategies
         "ema-pullback" => _ => new EmaPullbackStrategy(),
         "squeeze-breakout" => _ => new BollingerSqueezeBreakoutStrategy(),
         "rsi2-pullback" => _ => new RsiPullbackStrategy(),
-        _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian, opening-range, ema-pullback, squeeze-breakout, rsi2-pullback or random.", nameof(name))
+        "time-of-day" => _ => new TimeOfDayMomentumStrategy(16),
+        "rsi2-calm" => _ => new CalmRsiPullbackStrategy(),
+        _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian, opening-range, ema-pullback, squeeze-breakout, rsi2-pullback, time-of-day, rsi2-calm or random.", nameof(name))
     };
 
     /// <summary>The parameter grid explored on the in-sample part of the data (spec 010).</summary>
@@ -115,6 +117,16 @@ public static class ReferenceStrategies
                 from stop in new[] { 1m, 1.5m }
                 from target in new[] { 1m, 1.5m, 2m }
                 select new StrategyVariant($"rsi={threshold}, stop={stop}xATR, target={target}R", _ => new RsiPullbackStrategy(200, threshold, 14, stop, target))],
+        "time-of-day" =>
+            [.. from hour in new[] { 3, 10, 16 }
+                from lookback in new[] { 4, 16 }
+                from target in new[] { 1m, 2m }
+                select new StrategyVariant($"entry={hour:00}h, lookback={lookback} bars, target={target}R", _ => new TimeOfDayMomentumStrategy(hour, lookback, 14, 1m, target))],
+        "rsi2-calm" =>
+            [.. from ratio in new[] { 0.8m, 1m }
+                from threshold in new[] { 5m, 10m }
+                from target in new[] { 1m, 1.5m }
+                select new StrategyVariant($"ratio<{ratio}, rsi={threshold}, target={target}R", _ => new CalmRsiPullbackStrategy(ratio, threshold, 1.5m, target))],
         _ => throw new ArgumentException($"No parameter grid for '{name}'.", nameof(name))
     };
 }

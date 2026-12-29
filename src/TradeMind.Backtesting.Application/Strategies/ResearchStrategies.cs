@@ -88,3 +88,51 @@ public sealed class RsiPullbackStrategy(int trendPeriod = 200, decimal threshold
         return null;
     }
 }
+
+/// <summary>
+/// Time-of-day momentum: once a day, at the start of a chosen server hour (for example the London or New York
+/// open), trades in the direction of the move over the previous <c>lookbackBars</c> decision bars.
+/// </summary>
+public sealed class TimeOfDayMomentumStrategy(int entryServerHour, int lookbackBars = 4, int atrPeriod = 14, decimal stopAtr = 1m, decimal targetR = 1m) : IBarStrategy
+{
+    public string Name => $"time-of-day(entry={entryServerHour:00}h server, lookback={lookbackBars} bars, stop={stopAtr}xATR, target={targetR}R)";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        if (context.PositionOpen || history.Count < Math.Max(lookbackBars, atrPeriod) + 1) return null;
+        var bar = history[^1];
+        // The bar that closes exactly at the entry hour; the order fills at its open.
+        var closesAt = ((bar.Time % 86400) + context.DecisionTimeframeSeconds) % 86400;
+        if (closesAt != entryServerHour * 3600L) return null;
+        var move = bar.Close - history[^(lookbackBars + 1)].Close;
+        if (move == 0) return null;
+        var atr = Indicators.AverageTrueRange(history, atrPeriod);
+        if (atr is not > 0) return null;
+        var stop = (long)Math.Ceiling(atr.Value * stopAtr);
+        var target = (long)Math.Ceiling(stop * targetR);
+        return move > 0
+            ? new StrategySignal(TradeSide.Long, stop, target, "up move into the session open")
+            : new StrategySignal(TradeSide.Short, stop, target, "down move into the session open");
+    }
+}
+
+/// <summary>
+/// Regime filter on the RSI-2 pullback: only trades when short-term volatility (ATR 14) is below
+/// <c>maximumVolatilityRatio</c> times the longer-term one (ATR 96), when rebounds are more likely than breakouts.
+/// </summary>
+public sealed class CalmRsiPullbackStrategy(decimal maximumVolatilityRatio = 1m, decimal threshold = 10m, decimal stopAtr = 1.5m, decimal targetR = 1m) : IBarStrategy
+{
+    private readonly RsiPullbackStrategy inner = new(200, threshold, 14, stopAtr, targetR);
+
+    public string Name => $"rsi2-calm(atr14/atr96<{maximumVolatilityRatio}, rsi<{threshold}, stop={stopAtr}xATR, target={targetR}R)";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        // The inner strategy must see every bar to keep its RSI up to date.
+        var signal = inner.OnBarClose(history, context);
+        if (signal is null) return null;
+        var fast = Indicators.AverageTrueRange(history, 14);
+        var slow = Indicators.AverageTrueRange(history, 96);
+        return fast is > 0 && slow is > 0 && fast.Value < slow.Value * maximumVolatilityRatio ? signal : null;
+    }
+}
