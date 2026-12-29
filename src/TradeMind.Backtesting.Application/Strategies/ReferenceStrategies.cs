@@ -1,3 +1,4 @@
+using TradeMind.Backtesting.Application.ExternalData;
 using TradeMind.Backtesting.Domain;
 using TradeMind.MarketHistory.Domain;
 
@@ -91,6 +92,43 @@ public static class ReferenceStrategies
         "rsi2-calm" => _ => new CalmRsiPullbackStrategy(),
         _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian, opening-range, ema-pullback, squeeze-breakout, rsi2-pullback, time-of-day, rsi2-calm or random.", nameof(name))
     };
+
+    /// <summary>Names of the families that need external data (spec 012).</summary>
+    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum" };
+
+    /// <summary>Parameter grids of the families that read external data (spec 012).</summary>
+    public static IReadOnlyList<StrategyVariant> Variants(string name, ExternalMarketData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (!DataFamilies.Contains(name)) return Variants(name);
+        static T Need<T>(T? value, string what) where T : class => value ?? throw new ArgumentException($"This strategy needs {what}.");
+        return name switch
+        {
+            "funding-contrarian" =>
+                [.. from z in new[] { 1.5m, 2m, 2.5m }
+                    from target in new[] { 1.5m, 2m }
+                    select new StrategyVariant($"z={z}, target={target}R", _ => new FundingContrarianStrategy(Need(data.FundingRate, "funding rates (--binance)"), 90, z, 1.5m, target))],
+            "oi-flush" =>
+                [.. from drop in new[] { 0.01m, 0.02m }
+                    from move in new[] { 1m, 2m }
+                    from target in new[] { 1m, 2m }
+                    select new StrategyVariant($"oi drop={drop:P0}, move={move}xATR, target={target}R", _ => new OpenInterestFlushStrategy(Need(data.OpenInterest, "open interest (--binance)"), drop, move, 1.5m, target))],
+            "retail-crowding" =>
+                [.. from z in new[] { 2m, 3m }
+                    from target in new[] { 1.5m, 2m }
+                    select new StrategyVariant($"z={z}, target={target}R", _ => new RetailCrowdingStrategy(Need(data.RetailLongShortRatio, "the long/short ratio (--binance)"), 2016, z, 1.5m, target))],
+            "intraday-momentum" =>
+                [.. from first in new[] { 30, 60 }
+                    from hold in new[] { 30, 60 }
+                    from stop in new[] { 1m, 2m }
+                    select new StrategyVariant($"first={first} min, hold={hold} min, stop={stop}xATR", _ => new IntradayMomentumStrategy(TradeMind.MarketHistory.Application.Quality.BrokerServerClock.NewYorkPlusSeven, first, hold, stop))],
+            _ =>
+                [.. from only in new[] { (string?)null, "US CPI" }
+                    from follow in new[] { true, false }
+                    from hold in new long?[] { 3600, null }
+                    select new StrategyVariant($"{only ?? "all"}, {(follow ? "follow" : "fade")}, {(hold is null ? "stop/target" : "exit 60 min")}", _ => new MacroReactionStrategy(Need(data.MacroEvents, "the macro calendar (--events)"), follow, 1m, 2m, only, hold))],
+        };
+    }
 
     /// <summary>The parameter grid explored on the in-sample part of the data (spec 010).</summary>
     public static IReadOnlyList<StrategyVariant> Variants(string name) => name switch

@@ -193,6 +193,14 @@ public sealed class BacktestEngine
         {
             if (position is not { } open) return;
             var spread = SpreadAt(bar);
+            if (open.Signal.MaxHoldingSeconds is { } hold && bar.Time >= open.EntryTime + hold)
+            {
+                // Time exit at the open of this minute, on the bid for a long and the ask for a short.
+                if (open.Signal.Side == TradeSide.Long) Close(bar, bar.Open, ExitReason.Time, 0);
+                else Close(bar, bar.Open + spread, ExitReason.Time, spread);
+                return;
+            }
+
             if (open.Signal.Side == TradeSide.Long)
             {
                 // A long position closes on the bid.

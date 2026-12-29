@@ -10,10 +10,12 @@ public enum TradeSide
 /// What a strategy asks for at the close of a bar. Distances are in points from the chart (bid) price at
 /// entry, so the loss at the stop is the stop distance plus the spread, exactly as the risk engine sizes it.
 /// </summary>
-public sealed record StrategySignal(TradeSide Side, long StopPoints, long TargetPoints, string Reason)
+/// <param name="MaxHoldingSeconds">Optional time exit: the position closes at the open of the first M1 bar at or after entry + this many seconds.</param>
+public sealed record StrategySignal(TradeSide Side, long StopPoints, long TargetPoints, string Reason, long? MaxHoldingSeconds = null)
 {
     public void Validate()
     {
+        if (MaxHoldingSeconds is <= 0) throw new ArgumentOutOfRangeException(nameof(MaxHoldingSeconds), "The holding time must be positive.");
         if (StopPoints <= 0) throw new ArgumentOutOfRangeException(nameof(StopPoints), "The stop distance must be positive.");
         if (TargetPoints <= 0) throw new ArgumentOutOfRangeException(nameof(TargetPoints), "The target distance must be positive.");
         ArgumentException.ThrowIfNullOrWhiteSpace(Reason);
@@ -24,7 +26,8 @@ public enum ExitReason
 {
     Stop,
     Target,
-    EndOfData
+    EndOfData,
+    Time
 }
 
 /// <summary>A closed simulated trade. Prices are in points; money is in the account currency.</summary>

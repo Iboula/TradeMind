@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using TradeMind.AI.RiskEngine.Domain;
 using TradeMind.Backtesting.Application;
+using TradeMind.Backtesting.Application.ExternalData;
 using TradeMind.Backtesting.Application.Strategies;
 using TradeMind.Backtesting.Application.Validation;
 using TradeMind.Backtesting.Domain;
@@ -64,14 +65,17 @@ public static class Program
             var commission = Number(options, "commission", 0m);
             var minutes = (int)Number(options, "timeframe", 15m);
             var seed = (int)Number(options, "seed", 1m);
-            var strategyFactory = options.TryGetValue("variant", out var variantLabel) && !validate
-                ? ReferenceStrategies.Variants(options.GetValueOrDefault("strategy", "donchian")).First(item => item.Label == variantLabel).Factory
-                : ReferenceStrategies.Create(options.GetValueOrDefault("strategy", "donchian"), seed);
             var clock = BrokerServerClock.NewYorkPlusSeven;
             var decisionSeconds = minutes * 60;
+            var plainName = options.GetValueOrDefault("strategy", "donchian");
+            var strategyFactory = validate
+                ? null
+                : options.TryGetValue("variant", out var variantLabel)
+                    ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock)).First(item => item.Label == variantLabel).Factory
+                    : ReferenceStrategies.Create(plainName, seed);
 
             var cut = dataset.Bars[dataset.Bars.Count / 2].Time;
-            var lookahead = LookaheadCheck.FindLookahead(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, cut);
+            var lookahead = strategyFactory is null ? [] : LookaheadCheck.FindLookahead(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, cut);
             if (lookahead.Count > 0)
             {
                 Console.Error.WriteLine($"REFUSED: the strategy changes its past decisions when future bars change ({lookahead.Count} differences). First: {lookahead[0]}");
@@ -87,7 +91,7 @@ public static class Program
             if (validate)
             {
                 var strategyName = options.GetValueOrDefault("strategy", "donchian");
-                var variants = ReferenceStrategies.Variants(strategyName);
+                var variants = ReferenceStrategies.Variants(strategyName, LoadExternalData(options, clock));
                 foreach (var variant in variants)
                 {
                     var leak = LookaheadCheck.FindLookahead(variant.Factory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, cut);
@@ -144,7 +148,7 @@ public static class Program
                 return report.Verdict switch { ValidationVerdict.Edge => 0, ValidationVerdict.NoEdge => 7, _ => 8 };
             }
 
-            var result = await new BacktestEngine().RunAsync(dataset, strategyFactory(dataset.Bars), settings, CancellationToken.None).ConfigureAwait(false);
+            var result = await new BacktestEngine().RunAsync(dataset, strategyFactory!(dataset.Bars), settings, CancellationToken.None).ConfigureAwait(false);
 
             var s = result.Statistics;
             Console.WriteLine($"{result.Strategy} on {result.Instrument}, {result.DecisionTimeframe} decisions, {result.FromUtc:yyyy-MM-dd} to {result.ToUtc:yyyy-MM-dd} UTC");
@@ -197,6 +201,42 @@ public static class Program
             Console.WriteLine($"    test {fold.TestPeriod}: {fold.SelectedVariant,-36} train {fold.TrainAverageR,7}R  test {fold.TestTrades,4} trades {fold.TestAverageR,7}R {fold.TestNetProfit,8} {currency}");
         Console.WriteLine($"  VERDICT: {report.Verdict.ToString().ToUpperInvariant()}");
         foreach (var reason in report.Reasons) Console.WriteLine($"    - {reason}");
+    }
+
+    /// <summary>
+    /// External data (spec 012): --binance &lt;dir&gt; with fundingRate zips in fr/ and metrics zips in m/
+    /// (from data.binance.vision, not committed), and --events &lt;macro calendar csv&gt;.
+    /// </summary>
+    private static ExternalMarketData LoadExternalData(Dictionary<string, string> options, BrokerServerClock clock)
+    {
+        TimedSeries? funding = null, openInterest = null, ratio = null;
+        if (options.TryGetValue("binance", out var directory))
+        {
+            funding = new TimedSeries(ZipLines(Path.Combine(directory, "fr")).SelectMany(lines => ExternalDataReaders.FundingRates(lines, clock)).ToArray());
+            var metrics = ZipLines(Path.Combine(directory, "m")).SelectMany(lines => ExternalDataReaders.Metrics(lines, clock)).ToArray();
+            openInterest = new TimedSeries(metrics.Select(item => item.OpenInterest));
+            ratio = new TimedSeries(metrics.Select(item => item.RetailRatio));
+            Console.WriteLine($"  External data: {funding.Count} funding settlements, {openInterest.Count} open-interest snapshots.");
+        }
+
+        IReadOnlyList<MacroEvent>? events = options.TryGetValue("events", out var eventsPath)
+            ? ExternalDataReaders.MacroEvents(File.ReadLines(eventsPath), clock)
+            : null;
+        return new ExternalMarketData(funding, openInterest, ratio, events);
+    }
+
+    private static IEnumerable<string[]> ZipLines(string directory)
+    {
+        if (!Directory.Exists(directory)) yield break;
+        foreach (var path in Directory.EnumerateFiles(directory, "*.zip").Order(StringComparer.Ordinal))
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+            foreach (var entry in archive.Entries)
+            {
+                using var reader = new StreamReader(entry.Open());
+                yield return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+        }
     }
 
     /// <summary>Start of the reserved final period, in server time (spec 011, research protocol proposed on 2026-12-29).</summary>
