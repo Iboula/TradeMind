@@ -245,6 +245,24 @@ foreach ($projectFile in $projects) {
         }
     }
 
+    if ($projectName -eq 'TradeMind.Backtesting.Domain' -and $projectReferences.Count -gt 0) {
+        $violations.Add("${projectName}: the backtesting domain must not reference another project.")
+    }
+
+    if ($projectName -eq 'TradeMind.Backtesting.Application') {
+        foreach ($reference in $projectReferences) {
+            $referencePath = [string]$reference.Include
+            if ($referencePath -match '(?i)(Infrastructure|Api|Brokers|ExecutionSessions)') {
+                $violations.Add("${projectName}: backtests must not reference infrastructure, API or broker projects ($referencePath).")
+            }
+        }
+        foreach ($package in $packageReferences) {
+            if ([string]$package.Include -match '(?i)(EntityFramework|Npgsql|AspNetCore)') {
+                $violations.Add("${projectName}: backtests must not reference database or HTTP packages ($($package.Include)).")
+            }
+        }
+    }
+
     if ($projectName -eq 'TradeMind.MarketHistory.Domain' -and $projectReferences.Count -gt 0) {
         $violations.Add("${projectName}: the market history domain must not reference another project.")
     }

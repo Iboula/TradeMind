@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TradeMind.Backtesting.Domain\TradeMind.Backtesting.Domain.csproj" />
+    <ProjectReference Include="..\TradeMind.MarketHistory.Application\TradeMind.MarketHistory.Application.csproj" />
+    <ProjectReference Include="..\TradeMind.AI.RiskEngine.Application\TradeMind.AI.RiskEngine.Application.csproj" />
+  </ItemGroup>
+
+</Project>
