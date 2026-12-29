@@ -102,7 +102,7 @@ public static class ReferenceStrategies
     private static int Quarter(int minutes, decimal factor) => Math.Max(15, (int)Math.Round(minutes * factor / 15m, MidpointRounding.AwayFromZero) * 15);
 
     /// <summary>Names of the families that need external data (spec 012).</summary>
-    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum" };
+    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum", "kronos" };
 
     /// <summary>Parameter grids of the families that read external data (spec 012).</summary>
     public static IReadOnlyList<StrategyVariant> Variants(string name, ExternalMarketData data)
@@ -125,6 +125,11 @@ public static class ReferenceStrategies
                 [.. from z in new[] { 2m, 3m }
                     from target in new[] { 1.5m, 2m }
                     select V($"z={z}, target={target}R", k => _ => new RetailCrowdingStrategy(Need(data.RetailLongShortRatio, "the long/short ratio (--binance)"), I(2016, k), z * k, 1.5m * k, target * k))],
+            "kronos" =>
+                [.. from threshold in new[] { 0.25m, 0.5m, 1m }
+                    from stop in new[] { 1m, 1.5m }
+                    from target in new[] { 1.5m, 10m }
+                    select V($"move>{threshold}xATR, stop={stop}xATR, {(target == 10m ? "exit 60 min" : $"target={target}R or 60 min")}", k => _ => new KronosForecastStrategy(Need(data.KronosReturn, "Kronos forecasts (--kronos)"), threshold * k, stop * k, target == 10m ? 10m : target * k, 3600))],
             "intraday-momentum" =>
                 [.. from first in new[] { 30, 60 }
                     from hold in new[] { 30, 60 }

@@ -245,7 +245,10 @@ public static class Program
         IReadOnlyList<MacroEvent>? events = options.TryGetValue("events", out var eventsPath)
             ? ExternalDataReaders.MacroEvents(File.ReadLines(eventsPath), clock)
             : null;
-        return new ExternalMarketData(funding, openInterest, ratio, events);
+        var kronos = options.TryGetValue("kronos", out var kronosPath)
+            ? new TimedSeries(ExternalDataReaders.KronosForecasts(File.ReadLines(kronosPath), clock))
+            : null;
+        return new ExternalMarketData(funding, openInterest, ratio, events, kronos);
     }
 
     private static IEnumerable<string[]> ZipLines(string directory)

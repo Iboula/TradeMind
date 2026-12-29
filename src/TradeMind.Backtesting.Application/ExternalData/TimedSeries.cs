@@ -61,7 +61,8 @@ public sealed record ExternalMarketData(
     TimedSeries? FundingRate,
     TimedSeries? OpenInterest,
     TimedSeries? RetailLongShortRatio,
-    IReadOnlyList<MacroEvent>? MacroEvents)
+    IReadOnlyList<MacroEvent>? MacroEvents,
+    TimedSeries? KronosReturn = null)
 {
     public static ExternalMarketData None { get; } = new(null, null, null, null);
 }
@@ -96,6 +97,23 @@ public static class ExternalDataReaders
             if (!decimal.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var openInterest)) continue;
             decimal.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var ratio);
             yield return (new TimedValue(available, openInterest), new TimedValue(available, ratio));
+        }
+    }
+
+    /// <summary>
+    /// Kronos forecast CSV (research/kronos): forecast_utc, last_close, predicted_close_1h, ... The forecast made
+    /// at forecast_utc uses only bars closed by then; the value is the predicted one-hour return.
+    /// </summary>
+    public static IEnumerable<TimedValue> KronosForecasts(IEnumerable<string> lines, BrokerServerClock clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        foreach (var line in DataLines(lines))
+        {
+            var parts = line.Split(',');
+            var last = decimal.Parse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+            var predicted = decimal.Parse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (last <= 0) continue;
+            yield return new TimedValue(ServerSeconds(DateTimeOffset.Parse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal), clock), (predicted / last) - 1);
         }
     }
 
