@@ -28,6 +28,7 @@ An ADR should be added or updated when a decision affects architecture, persiste
 - [ADR-0031: Market Data Quality Report and Broker Server Clock](ADR-0031-market-data-quality.md)
 - [ADR-0032: Bar Backtest Engine Sized by the Live Risk Engine](ADR-0032-backtest-engine.md)
 - [ADR-0033: Out-of-Sample Validation Against a Random-Entry Benchmark](ADR-0033-statistical-validation.md)
+- [ADR-0034: Reserved Final Period, Trial Ledger and Rolling Walk-Forward](ADR-0034-holdout-and-trial-accounting.md)
 
 ## ADR format
 

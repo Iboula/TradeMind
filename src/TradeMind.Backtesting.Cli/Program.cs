@@ -28,7 +28,7 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        var command = args.Length > 0 && args[0] is "validate" or "confirm" ? args[0] : null;
+        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" ? args[0] : null;
         var validate = command is not null;
         var options = ParseOptions(validate ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
@@ -44,6 +44,14 @@ public static class Program
                 dataset = dataset with { Bars = dataset.Bars.Where(bar => bar.Time >= from && bar.Time < to).ToArray() };
                 if (dataset.Bars.Count < 2) throw new ArgumentException("The --from/--to window holds fewer than two bars.");
             }
+
+            // Reserved final period (spec 011): only the holdout command may read it.
+            var holdoutFrom = ServerDay(options.GetValueOrDefault("holdout-from", DefaultHoldoutFrom));
+            var reserved = dataset.Bars.Count(bar => bar.Time >= holdoutFrom);
+            dataset = dataset with { Bars = command == "holdout" ? dataset.Bars.Where(bar => bar.Time >= holdoutFrom).ToArray() : dataset.Bars.Where(bar => bar.Time < holdoutFrom).ToArray() };
+            if (dataset.Bars.Count < 2) throw new ArgumentException(command == "holdout" ? "No bars in the reserved period." : "Every bar is in the reserved period.");
+            if (command != "holdout" && reserved > 0)
+                Console.WriteLine($"  Reserved period from {options.GetValueOrDefault("holdout-from", DefaultHoldoutFrom)} left out ({reserved} bars); only the holdout command reads it.");
             var contract = ContractSpecifications.Read(await File.ReadAllTextAsync(specPath).ConfigureAwait(false));
             if (!string.Equals(contract.Instrument, dataset.Manifest.Instrument, StringComparison.OrdinalIgnoreCase))
             {
@@ -96,7 +104,26 @@ public static class Program
                     MinimumTrades: (int)Number(options, "min-trades", 30m));
                 var validator = new StrategyValidator(new BacktestEngine());
                 ValidationReport report;
-                if (command == "confirm")
+                if (command == "holdout")
+                {
+                    var ledgerPath = options.GetValueOrDefault("ledger") ?? throw new ArgumentException("holdout needs --ledger <file.jsonl>, the record of every use of the reserved period.");
+                    var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("holdout needs --variant with the frozen variant label.");
+                    var variant = variants.FirstOrDefault(item => item.Label == label)
+                        ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    var (trial, significance) = HoldoutLedger.Next(HoldoutLedger.Read(ledgerPath), dataset.Manifest.Instrument, strategyName, label);
+                    validationSettings = validationSettings with { Significance = significance, Trials = trial, RandomRuns = HoldoutLedger.RandomRunsFor(significance) };
+                    report = await validator.ConfirmAsync(dataset, strategyName, variant, settings, validationSettings, CancellationToken.None, monthlyRestart: true).ConfigureAwait(false);
+                    HoldoutLedger.Append(ledgerPath, new HoldoutEntry(
+                        DateTimeOffset.UtcNow, dataset.Manifest.Instrument, strategyName, label, clock.ToUtc(dataset.Bars[0].Time), trial, significance,
+                        report.Verdict, report.OutOfSample.Trades, report.OutOfSample.AverageR, report.OutOfSample.NetProfit, report.Benchmark.PValueAverageR));
+                    Console.WriteLine($"  Reserved-period trial {trial} on {dataset.Manifest.Instrument}: threshold p < {significance}; recorded in {ledgerPath}.");
+                }
+                else if (command == "walk-forward")
+                {
+                    report = await validator.WalkForwardAsync(dataset, strategyName, variants, settings, validationSettings,
+                        (int)Number(options, "train", 6m), (int)Number(options, "test", 2m), CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (command == "confirm")
                 {
                     var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("confirm needs --variant with the frozen variant label.");
                     var variant = variants.FirstOrDefault(item => item.Label == label)
@@ -166,9 +193,14 @@ public static class Program
         Console.WriteLine($"  Out of sample ({report.SelectedVariant}): {o.Trades} trades, net {o.NetProfit} {currency}, win rate {o.WinRate}%, max drawdown {o.MaximumDrawdownPercent}%.");
         Console.WriteLine($"  Expectancy {ci.Mean}R, 95% interval [{ci.Lower95}R; {ci.Upper95}R].");
         Console.WriteLine($"  Random entries ({b.Runs} runs, same frequency): median {b.MedianAverageR}R and {b.MedianNetProfit} {currency}; as good or better in {b.PValueAverageR:P1} of runs.");
+        foreach (var fold in report.Folds ?? [])
+            Console.WriteLine($"    test {fold.TestPeriod}: {fold.SelectedVariant,-36} train {fold.TrainAverageR,7}R  test {fold.TestTrades,4} trades {fold.TestAverageR,7}R {fold.TestNetProfit,8} {currency}");
         Console.WriteLine($"  VERDICT: {report.Verdict.ToString().ToUpperInvariant()}");
         foreach (var reason in report.Reasons) Console.WriteLine($"    - {reason}");
     }
+
+    /// <summary>Start of the reserved final period, in server time (spec 011, research protocol proposed on 2026-12-29).</summary>
+    private const string DefaultHoldoutFrom = "2026-09-01";
 
     private static long ServerDay(string text) =>
         new DateTimeOffset(DateTime.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture), TimeSpan.Zero).ToUnixTimeSeconds();
@@ -192,13 +224,16 @@ public static class Program
     {
         Console.Error.WriteLine("""
             Usage:
-              trademind-backtest [validate|confirm] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
+              trademind-backtest [validate|confirm|walk-forward|holdout] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
                                  [--strategy donchian|opening-range|ema-pullback|random] [--seed 1] [--timeframe 15]
                                  [--capital 300] [--spread <points>] [--commission 0] [--out result.json]
             validate: tunes the strategy's parameter grid on the first 60% (--split), runs the best variant once on the
             rest, and compares it with random entries (--random-runs 200) and a bootstrap interval (--min-trades 30).
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
             --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
+            walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
+            holdout: one frozen --variant on the reserved period (from --holdout-from, default 2026-09-01), recorded in
+            --ledger; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
             bars, spread = 99th percentile of the bar spreads unless given (use the tick spread when known).

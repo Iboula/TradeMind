@@ -127,4 +127,24 @@ public sealed record ValidationReport(
     RandomBenchmark Benchmark,
     int MinimumTrades,
     ValidationVerdict Verdict,
-    IReadOnlyList<string> Reasons);
+    IReadOnlyList<string> Reasons,
+    IReadOnlyList<WalkForwardFold>? Folds = null,
+    int Trials = 1,
+    decimal Significance = 0.05m);
+
+public sealed record WalkForwardFold(string TestPeriod, DateTimeOffset TrainFromUtc, DateTimeOffset TestFromUtc, DateTimeOffset TestToUtc, string SelectedVariant, decimal TrainAverageR, int TestTrades, decimal TestNetProfit, decimal TestAverageR);
+
+/// <summary>One use of the reserved final period. Every use counts as a trial and tightens the threshold of the next.</summary>
+public sealed record HoldoutEntry(
+    DateTimeOffset RunAtUtc,
+    string Instrument,
+    string Strategy,
+    string Variant,
+    DateTimeOffset HoldoutFromUtc,
+    int Trial,
+    decimal Significance,
+    ValidationVerdict Verdict,
+    int Trades,
+    decimal AverageR,
+    decimal NetProfit,
+    decimal PValueAverageR);
