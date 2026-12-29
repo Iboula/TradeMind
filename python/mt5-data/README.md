@@ -70,6 +70,14 @@ dotnet run --project src/TradeMind.MarketHistory.Cli -- spec    data/mt5/XAUUSD_
 
 `check` needs no database. `import` refuses an altered or non-demo file (exit code 2), skips a file already imported, adds only new bars when exports overlap, and refuses the whole file if a stored bar differs (exit code 3). `spec` shows the risk engine specification built from the contract and the round-trip commission per lot you give. MT5 reports a spread of 0 when the market is closed, and a zero spread is refused: give the spread in points, or a bar manifest of the same instrument to use the 95th percentile of the observed spreads (`spec data/mt5/XAUUSD_spec.json 7.00 data/mt5/XAUUSD_M1_....manifest.json`). The tick value and the commission are in the **account currency**; the risk profile must use the same currency or the risk engine refuses the trade. The connection string is read only from the environment variable.
 
+## Data quality
+
+```powershell
+dotnet run --project src/TradeMind.MarketHistory.Cli -- quality data/mt5/XAUUSD_M1_20260901_20261229.manifest.json
+```
+
+The report converts server time to UTC (`new-york+7`: New York time plus 7 hours), classifies every gap (daily break, weekend, closure, unexpected), lists price anomalies and spread statistics, and gives a verdict: `pass` (exit 0), `review` (exit 4) or `fail` (exit 5). It is written next to the manifest as `<name>.quality.json` and never changes the data. See ADR-0031.
+
 ## Tests
 
 ```powershell

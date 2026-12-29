@@ -27,7 +27,7 @@ The reference account is 300 EUR on a VT Markets MT5 demo account in EUR (decide
 | Gate | Scope | Status |
 | --- | --- | --- |
 | G1 | Repository stabilised, risk engine hardened, execution chain secured (epics E1 to E3) | Done (specs 001 to 006) |
-| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Spec 007 part 1 done (read-only MT5 export, [python/mt5-data](python/mt5-data/README.md)); part 2 done (verified load into PostgreSQL, [ADR-0030](docs/adr/ADR-0030-market-history-store.md)); next: data quality (FR-03) |
+| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Spec 007 part 1 done (read-only MT5 export, [python/mt5-data](python/mt5-data/README.md)); part 2 done (verified load into PostgreSQL, [ADR-0030](docs/adr/ADR-0030-market-history-store.md)); spec 008 data quality report ([ADR-0031](docs/adr/ADR-0031-market-data-quality.md)) in review |
 | G3 | Advisory AI agents (OpenAI and Claude through Microsoft Agent Framework), Blazor dashboard, real-time paper trading (E8 to E10) | Not started |
 | G4 | Compare simulated and observed results on the demo account, then decide on live trading (E11) | Not started |
 
