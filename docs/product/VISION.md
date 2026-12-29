@@ -14,7 +14,7 @@ The product helps traders capture knowledge, analyze markets, validate strategie
 
 ## TradeMind AI Lab (December 2026)
 
-The platform now serves one goal: find out, with statistics and real costs, whether a systematic strategy on XAUUSD or BTCUSD has an edge, and only then let it trade, first on paper, then on a demo account. A deterministic risk engine decides every trade; AI agents analyse, explain and propose, and never send orders. A 100 USD account is the design reference, so the system must refuse what such a capital cannot afford rather than take more risk. See the [roadmap](ROADMAP.md) and the [order safety chain](../safety/README.md).
+The platform now serves one goal: find out, with statistics and real costs, whether a systematic strategy on XAUUSD or BTCUSD has an edge, and only then let it trade, first on paper, then on a demo account. A deterministic risk engine decides every trade; AI agents analyse, explain and propose, and never send orders. A 300 EUR account (originally 100 USD) is the design reference, so the system must refuse what such a capital cannot afford rather than take more risk. See the [roadmap](ROADMAP.md) and the [order safety chain](../safety/README.md).
 
 ## Current foundation
 

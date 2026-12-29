@@ -63,6 +63,20 @@ def test_bars_keep_the_spread_and_drop_duplicates_at_window_edges() -> None:
     assert bars[2].close == 265200
 
 
+def test_the_end_of_the_range_is_exclusive_for_bars_and_ticks() -> None:
+    # Real case: an export to 2026-12-29 contained a BTCUSD bar at 2026-12-29T00:00:00.
+    end = START + timedelta(days=1)
+    terminal = FakeTerminal(
+        bars=[bar(epoch(end) - 60), bar(epoch(end))],
+        ticks=[tick(epoch(end) * 1000 - 1, 2650.10, 2650.35), tick(epoch(end) * 1000, 2650.20, 2650.45)])
+
+    bars = import_bars(terminal, "XAUUSD-VIP", "M1", Decimal("0.01"), START, end)
+    ticks = import_ticks(terminal, "XAUUSD-VIP", Decimal("0.01"), START, end)
+
+    assert [item.time for item in bars] == [epoch(end) - 60]
+    assert [item.time_msc for item in ticks] == [epoch(end) * 1000 - 1]
+
+
 def test_unsupported_timeframe_and_empty_range_are_rejected() -> None:
     with pytest.raises(ValueError):
         import_bars(FakeTerminal(), "XAUUSD-VIP", "H1", Decimal("0.01"), START, START + timedelta(days=1))

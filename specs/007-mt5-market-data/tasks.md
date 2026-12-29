@@ -12,5 +12,5 @@
 - [x] T10 — Specs de contrat vers le moteur de risque (spread en ticks, commission)
 - [x] T11 — Tests (34 unitaires, 6 PostgreSQL), règles de dépendances, ADR-0030
 - [x] T11b — Leçons du premier export réel (29 décembre) : spread 0 refusé, 95e centile mesuré sur les barres, historique tronqué détecté (code 4)
-- [ ] T12 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T12 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR #43)
 - [ ] T13 — Importer le premier export réel (après T8) ; puis spec qualité (FR-03)

@@ -54,10 +54,12 @@ def import_bars(terminal: Terminal, broker_symbol: str, timeframe: str, point: D
         raise ValueError(f"Unsupported timeframe {timeframe}; expected one of {', '.join(TIMEFRAMES)}.")
     require_demo(terminal)
     bars: dict[int, Bar] = {}
+    # MT5 includes a bar that opens exactly at the end; the range is [start, end), so it is dropped.
+    end_time = int(end.timestamp())
     for lower, upper in windows(start, end, BAR_WINDOW):
         for row in terminal.rates_range(broker_symbol, timeframe, lower, upper):
             time = int(row["time"])
-            if time in bars:
+            if time in bars or time >= end_time:
                 continue
             bars[time] = Bar(
                 time=time,
@@ -77,8 +79,11 @@ def import_ticks(terminal: Terminal, broker_symbol: str, point: Decimal, start: 
     require_demo(terminal)
     seen: set[tuple[int, int, int, int, int]] = set()
     ticks: list[Tick] = []
+    end_msc = int(end.timestamp()) * 1000
     for lower, upper in windows(start, end, TICK_WINDOW):
         for row in terminal.ticks_range(broker_symbol, lower, upper):
+            if int(row["time_msc"]) >= end_msc:
+                continue
             tick = Tick(
                 time_msc=int(row["time_msc"]),
                 bid=to_points(float(row["bid"]), point),
