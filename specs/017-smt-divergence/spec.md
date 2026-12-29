@@ -25,10 +25,10 @@ Précautions :
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Or | EURUSD | 300 € | 855 | 843 | 7 | −18,50 € | −1,07 R | — | trop peu de trades |
 | Or | EURUSD | 1 000 € (diagnostic) | 917 | 689 | 224 | −193,76 € | −0,14 R | 77,6 % | NOEDGE |
-| Or | EURUSD | 30 000 € (diagnostic) | | 153 | 429 | −1 523,12 € | −0,04 R | 54,7 % | NOEDGE |
+| Or | EURUSD | 30 000 € (diagnostic) | 584 | 153 | 429 | −1 523,12 € | −0,04 R | 54,7 % | NOEDGE |
 | Nasdaq 100 | S&P 500 | 300 € | 387 | 303 | 78 | −33,10 € | −0,17 R | 78,1 % | NOEDGE |
 | S&P 500 | Nasdaq 100 | 300 € | 273 | 19 | 254 | +32,90 € | +0,04 R | 14,9 % | NOEDGE |
-| EURUSD | GBPUSD | 300 € | 363 | 12 | 350 | −8,82 € | −0,02 R | | NOEDGE |
+| EURUSD | GBPUSD | 300 € | 363 | 12 | 350 | −8,82 € | −0,02 R | 0,5 % (mais perte nette) | NOEDGE |
 | GBPUSD | EURUSD | 300 € | 497 | 106 | 389 | −136,79 € | −0,24 R | 44,8 % | NOEDGE |
 
 La divergence SMT, dans cette version, ne bat le hasard sur aucune paire. Sur l'or, même sans la contrainte du lot minimum (30 000 € simulés), elle perd 0,04 R par trade. Les diagnostics à 1 000 et 30 000 € ne changent pas le capital du projet, qui reste à 300 €.
@@ -37,3 +37,5 @@ La divergence SMT, dans cette version, ne bat le hasard sur aucune paire. Sur l'
 
 - Ce n'est pas forcément la méthode qu'Ibrahima a vue : pas de killzones, pas de FVG, pas d'unité de temps supérieure. Une autre version reste testable si ses règles sont retrouvées, comme nouvelle famille, inscrite et jugée de la même façon.
 - L'or n'a été comparé qu'à EURUSD. L'argent (XAGUSD), le partenaire habituel de l'or en SMT, manque dans les exports.
+
+Sur EURUSD contre GBPUSD, le hasard fait pire dans 99,5 % des cas, car sur le forex des entrées au hasard perdent beaucoup à cause du spread. Mais la stratégie perd quand même de l'argent (−8,82 €), donc pas d'avantage.
