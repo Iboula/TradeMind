@@ -102,7 +102,7 @@ public static class ReferenceStrategies
     private static int Quarter(int minutes, decimal factor) => Math.Max(15, (int)Math.Round(minutes * factor / 15m, MidpointRounding.AwayFromZero) * 15);
 
     /// <summary>Names of the families that need external data (spec 012).</summary>
-    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum", "kronos" };
+    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum", "session-momentum", "kronos" };
 
     /// <summary>Parameter grids of the families that read external data (spec 012).</summary>
     public static IReadOnlyList<StrategyVariant> Variants(string name, ExternalMarketData data)
@@ -135,6 +135,11 @@ public static class ReferenceStrategies
                     from hold in new[] { 30, 60 }
                     from stop in new[] { 1m, 2m }
                     select V($"first={first} min, hold={hold} min, stop={stop}xATR", k => _ => new IntradayMomentumStrategy(TradeMind.MarketHistory.Application.Quality.BrokerServerClock.NewYorkPlusSeven, Quarter(first, k), Quarter(hold, k), stop * k))],
+            "session-momentum" =>
+                [.. from first in new[] { 30, 60 }
+                    from hold in new[] { 30, 60 }
+                    from stop in new[] { 1m, 2m }
+                    select V($"first={first} min, hold={hold} min, stop={stop}xATR", k => _ => new SessionMomentumStrategy(TradeMind.MarketHistory.Application.Quality.BrokerServerClock.NewYorkPlusSeven, Quarter(first, k), Quarter(hold, k), stop * k))],
             _ =>
                 [.. from only in new[] { (string?)null, "US CPI" }
                     from follow in new[] { true, false }

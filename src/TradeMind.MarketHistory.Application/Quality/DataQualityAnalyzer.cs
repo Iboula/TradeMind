@@ -73,7 +73,7 @@ public sealed class DataQualityAnalyzer
         {
             verdict = DataQualityVerdict.Fail;
             findings.Add(new DataQualityFinding("CLOCK_MISMATCH",
-                $"Only {clockAgreement:P0} of the daily breaks fall at {profile.DailyCloseNewYork:HH\\:mm} New York with the clock '{clock.Name}'. The server time cannot be converted to UTC reliably."));
+                $"Only {clockAgreement:P0} of the {(profile.DailyOpenNewYork > profile.DailyCloseNewYork ? "daily breaks" : "weekend closures")} fall at {profile.DailyCloseNewYork:HH\\:mm} New York with the clock '{clock.Name}'. The server time cannot be converted to UTC reliably."));
         }
 
         void Review(string code, string message)
@@ -125,7 +125,16 @@ public sealed class DataQualityAnalyzer
         var startsAtClose = Near(start.TimeOfDay, close, CloseTolerance, earlyOnly: true);
         var endsAtOpen = Near(end.TimeOfDay, open, OpenTolerance, earlyOnly: false);
 
-        if (start.DayOfWeek is >= DayOfWeek.Monday and <= DayOfWeek.Thursday && duration < TimeSpan.FromHours(3))
+        // Forex has no daily break, only a rollover pause of a few minutes: the weekend closure tells whether the clock is right.
+        var hasDailyBreak = open > close;
+        if (!hasDailyBreak && start.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday && duration >= TimeSpan.FromDays(1.5) && duration < TimeSpan.FromDays(2.5))
+        {
+            isBreakCandidate = true;
+            matchesBreak = start.DayOfWeek == DayOfWeek.Friday && end.DayOfWeek == DayOfWeek.Sunday && startsAtClose && endsAtOpen;
+            if (matchesBreak) return GapKind.Weekend;
+        }
+
+        if (hasDailyBreak && start.DayOfWeek is >= DayOfWeek.Monday and <= DayOfWeek.Thursday && duration < TimeSpan.FromHours(3))
         {
             // A gap that has the length of the daily break, or touches its window, tells whether the clock is right.
             var breakLength = open - close;

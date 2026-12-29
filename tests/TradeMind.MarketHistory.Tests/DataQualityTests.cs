@@ -92,6 +92,55 @@ public sealed class DataQualityAnalyzerTests
         return bars;
     }
 
+    /// <summary>Forex M1 bars: Sunday 17:00 to Friday 17:00 New York, rollover pause 16:57 to 17:01 every day.</summary>
+    private static List<HistoricalBar> ForexWeeks(DateTime sundayNewYork, int weeks, int hoursLate = 0)
+    {
+        var bars = new List<HistoricalBar>();
+        var end = sundayNewYork.AddDays(7 * weeks);
+        for (var time = sundayNewYork.Date.AddHours(17); time < end; time = time.AddMinutes(1))
+        {
+            var open = time.DayOfWeek switch
+            {
+                DayOfWeek.Saturday => false,
+                DayOfWeek.Sunday => time.Hour >= 17,
+                DayOfWeek.Friday => time.Hour < 17,
+                _ => true
+            } && !(time.TimeOfDay >= new TimeSpan(16, 57, 0) && time.TimeOfDay < new TimeSpan(17, 1, 0) && time.DayOfWeek != DayOfWeek.Sunday);
+            if (open) bars.Add(Bar(ServerFromNewYork(time.AddHours(hoursLate)), bars.Count, 14));
+        }
+
+        return bars;
+    }
+
+    [Fact]
+    public void ForexWeekendsConfirmTheClockAndTheRolloverPauseIsShort()
+    {
+        var report = Analyzer.Analyze(Dataset(ForexWeeks(new DateTime(2026, 9, 13), 3), "EURUSD"), TradingSessionProfile.ForInstrument("EURUSD")!);
+
+        Assert.Equal(DataQualityVerdict.Pass, report.Verdict);
+        Assert.Equal(1m, report.ClockAgreement);
+        Assert.Equal(2, report.Gaps.Count(gap => gap.Kind == GapKind.Weekend));
+        Assert.DoesNotContain(report.Gaps, gap => gap.Kind == GapKind.Unexpected);
+    }
+
+    [Fact]
+    public void ForexWithTheWrongClockFails()
+    {
+        var report = Analyzer.Analyze(Dataset(ForexWeeks(new DateTime(2026, 9, 13), 6, hoursLate: 2), "EURUSD"), TradingSessionProfile.Forex);
+
+        Assert.Equal(DataQualityVerdict.Fail, report.Verdict);
+        Assert.Contains(report.Findings, finding => finding.Code == "CLOCK_MISMATCH" && finding.Message.Contains("weekend closures"));
+    }
+
+    [Fact]
+    public void UsIndicesUseCmeEquityHours()
+    {
+        var report = Analyzer.Analyze(Dataset(GoldWeeks(new DateTime(2026, 9, 13), 2), "US500"), TradingSessionProfile.ForInstrument("NAS100")!);
+
+        Assert.Equal(DataQualityVerdict.Pass, report.Verdict);
+        Assert.Equal("cme-equity-index", TradingSessionProfile.ForInstrument("US500")!.Name);
+    }
+
     private static HistoricalBarDataset Dataset(IReadOnlyList<HistoricalBar> bars, string instrument = "XAUUSD") =>
         new(TestDatasets.Manifest([], bars.Count) with { Instrument = instrument }, bars);
 
@@ -213,7 +262,8 @@ public sealed class DataQualityAnalyzerTests
     {
         Assert.Same(TradingSessionProfile.CmeMetals, TradingSessionProfile.ForInstrument("XAUUSD"));
         Assert.Same(TradingSessionProfile.AroundTheClock, TradingSessionProfile.ForInstrument("btcusd"));
-        Assert.Null(TradingSessionProfile.ForInstrument("EURUSD"));
+        Assert.Same(TradingSessionProfile.Forex, TradingSessionProfile.ForInstrument("EURUSD"));
+        Assert.Null(TradingSessionProfile.ForInstrument("GER40"));
     }
 
     [Fact]
