@@ -173,6 +173,47 @@ public sealed class IntradayMomentumStrategy(TradeMind.MarketHistory.Application
 }
 
 /// <summary>
+/// Market intraday momentum on US stock indices (Gao, Han, Li and Zhou, 2018): the return of the first part of
+/// the New York cash session (from 09:30) predicts its last part. Enters <c>holdMinutes</c> before 16:00 New York
+/// in the direction of the first <c>firstMinutes</c>, and closes at 16:00 at the latest.
+/// </summary>
+public sealed class SessionMomentumStrategy(TradeMind.MarketHistory.Application.Quality.BrokerServerClock clock, int firstMinutes = 30, int holdMinutes = 30, decimal stopAtr = 2m) : IBarStrategy
+{
+    private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+    private static readonly TimeSpan SessionOpen = new(9, 30, 0);
+    private static readonly TimeSpan SessionClose = new(16, 0, 0);
+
+    public string Name => $"session-momentum(first {firstMinutes} min after 09:30 New York, last {holdMinutes} min before 16:00, stop={stopAtr}xATR)";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        if (context.PositionOpen || history.Count < 20) return null;
+        var closeServer = history[^1].Time + context.DecisionTimeframeSeconds;
+        var closeNewYork = TimeZoneInfo.ConvertTime(clock.ToUtc(closeServer), NewYork);
+        if (closeNewYork.TimeOfDay != SessionClose - TimeSpan.FromMinutes(holdMinutes)) return null;
+        if (closeNewYork.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return null;
+        // Server times of 09:30 and of the end of the first part, on the same New York day.
+        var day = closeNewYork.Date;
+        long ServerAt(TimeSpan time) => clock.FromUtc(new DateTimeOffset(day + time, NewYork.GetUtcOffset(day + time)).ToUniversalTime());
+        var openServer = ServerAt(SessionOpen);
+        var endOfFirstServer = ServerAt(SessionOpen + TimeSpan.FromMinutes(firstMinutes));
+        HistoricalBar? first = null, endOfFirst = null;
+        for (var index = history.Count - 1; index >= 0; index--)
+        {
+            var candidate = history[index];
+            if (candidate.Time < openServer) break;
+            if (candidate.Time == openServer) first = candidate;
+            if (candidate.Time + context.DecisionTimeframeSeconds == endOfFirstServer) endOfFirst = candidate;
+        }
+
+        if (first is null || endOfFirst is null) return null;
+        var move = endOfFirst.Value.Close - first.Value.Open;
+        if (move == 0) return null;
+        return DataStrategy.Signal(history, move > 0 ? TradeSide.Long : TradeSide.Short, stopAtr, 10m, "first part of the New York session predicts its end", holdMinutes * 60L);
+    }
+}
+
+/// <summary>
 /// Kronos foundation-model forecast (spec 014): at the hour, if the predicted one-hour move is larger than
 /// <c>thresholdAtr</c> times the ATR, trades in its direction; closes after one hour or at the stop/target.
 /// </summary>

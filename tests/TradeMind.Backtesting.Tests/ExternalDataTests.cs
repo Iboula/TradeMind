@@ -90,4 +90,28 @@ public sealed class ExternalDataTests
         Assert.Equal(TradeSide.Long, signal!.Side);
         Assert.Equal(3600, signal.MaxHoldingSeconds);
     }
+
+    [Fact]
+    public void TheSessionMomentumStrategyTradesTheLastHalfHourInTheDirectionOfTheFirst()
+    {
+        // Tuesday 15 September 2026, 15-minute bars from 08:00 to 16:00 New York (server = New York + 7 h).
+        long Server(int hour, int minute) => new DateTimeOffset(2026, 9, 15, hour + 7, minute, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+        var bars = new List<HistoricalBar>();
+        for (var minutes = 8 * 60; minutes < 16 * 60; minutes += 15)
+        {
+            var open = minutes is 9 * 60 + 30 or 9 * 60 + 45 ? 100000 - 100 : 100000;
+            bars.Add(new HistoricalBar(Server(minutes / 60, minutes % 60), open, 100050, open - 50, minutes == 9 * 60 + 45 ? 99800 : 100000, 10, 10, 0));
+        }
+
+        var strategy = new SessionMomentumStrategy(BrokerServerClock.NewYorkPlusSeven, firstMinutes: 30, holdMinutes: 30, stopAtr: 1m);
+        var context = new StrategyContext(0.01m, 900, false);
+        var decision = bars.FindIndex(bar => bar.Time == Server(15, 15)); // closes at 15:30
+
+        Assert.Null(strategy.OnBarClose(bars[..decision], context));
+        var signal = strategy.OnBarClose(bars[..(decision + 1)], context);
+        Assert.Null(strategy.OnBarClose(bars[..(decision + 2)], context));
+
+        Assert.Equal(TradeSide.Short, signal!.Side); // 09:30 to 10:00 went down
+        Assert.Equal(30 * 60, signal.MaxHoldingSeconds);
+    }
 }
