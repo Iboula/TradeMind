@@ -95,3 +95,36 @@ public sealed record BacktestResult(
     IReadOnlyList<EquityPoint> Equity,
     BacktestStatistics Statistics,
     IReadOnlyList<string> Assumptions);
+
+public sealed record ConfidenceInterval(decimal Mean, decimal Lower95, decimal Upper95, decimal ProbabilityMeanAtOrBelowZero);
+
+public sealed record RandomBenchmark(int Runs, decimal Probability, decimal MedianNetProfit, decimal MedianAverageR, decimal PValueNetProfit, decimal PValueAverageR);
+
+public sealed record VariantResult(string Label, BacktestStatistics InSample);
+
+public enum ValidationVerdict
+{
+    /// <summary>Out of sample, the strategy is profitable after costs, its expectancy is positive with 95% confidence, and it beats random entries.</summary>
+    Edge,
+
+    /// <summary>Enough out-of-sample trades, but at least one condition fails.</summary>
+    NoEdge,
+
+    /// <summary>Too few out-of-sample trades to decide.</summary>
+    Inconclusive
+}
+
+public sealed record ValidationReport(
+    string Strategy,
+    string Instrument,
+    DateTimeOffset InSampleFromUtc,
+    DateTimeOffset OutOfSampleFromUtc,
+    DateTimeOffset ToUtc,
+    IReadOnlyList<VariantResult> Variants,
+    string SelectedVariant,
+    BacktestStatistics OutOfSample,
+    ConfidenceInterval OutOfSampleExpectancyR,
+    RandomBenchmark Benchmark,
+    int MinimumTrades,
+    ValidationVerdict Verdict,
+    IReadOnlyList<string> Reasons);

@@ -75,12 +75,35 @@ public sealed class RandomEntryStrategy(int seed, decimal probability = 0.05m, i
     }
 }
 
+public sealed record StrategyVariant(string Label, Func<IReadOnlyList<HistoricalBar>, IBarStrategy> Factory);
+
 public static class ReferenceStrategies
 {
     public static Func<IReadOnlyList<HistoricalBar>, IBarStrategy> Create(string name, int seed = 1) => name switch
     {
         "donchian" => _ => new DonchianBreakoutStrategy(),
         "random" => _ => new RandomEntryStrategy(seed),
-        _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian or random.", nameof(name))
+        "opening-range" => _ => new OpeningRangeBreakoutStrategy(10),
+        "ema-pullback" => _ => new EmaPullbackStrategy(),
+        _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian, opening-range, ema-pullback or random.", nameof(name))
+    };
+
+    /// <summary>The parameter grid explored on the in-sample part of the data (spec 010).</summary>
+    public static IReadOnlyList<StrategyVariant> Variants(string name) => name switch
+    {
+        "donchian" =>
+            [.. from lookback in new[] { 10, 20, 40 }
+                from target in new[] { 1.5m, 2m, 3m }
+                select new StrategyVariant($"lookback={lookback}, target={target}R", _ => new DonchianBreakoutStrategy(lookback, 14, 1.5m, target))],
+        "opening-range" =>
+            [.. from start in new[] { 10, 16 }
+                from range in new[] { 2, 4 }
+                from target in new[] { 1.5m, 2m, 3m }
+                select new StrategyVariant($"start={start}h, range={range} bars, target={target}R", _ => new OpeningRangeBreakoutStrategy(start, range, target))],
+        "ema-pullback" =>
+            [.. from stop in new[] { 0.75m, 1m, 1.5m }
+                from target in new[] { 1.5m, 2m, 3m }
+                select new StrategyVariant($"stop={stop}xATR, target={target}R", _ => new EmaPullbackStrategy(20, 50, 14, stop, target))],
+        _ => throw new ArgumentException($"No parameter grid for '{name}'.", nameof(name))
     };
 }

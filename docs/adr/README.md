@@ -27,6 +27,7 @@ An ADR should be added or updated when a decision affects architecture, persiste
 - [ADR-0030: Verified Market History Store in PostgreSQL](ADR-0030-market-history-store.md)
 - [ADR-0031: Market Data Quality Report and Broker Server Clock](ADR-0031-market-data-quality.md)
 - [ADR-0032: Bar Backtest Engine Sized by the Live Risk Engine](ADR-0032-backtest-engine.md)
+- [ADR-0033: Out-of-Sample Validation Against a Random-Entry Benchmark](ADR-0033-statistical-validation.md)
 
 ## ADR format
 

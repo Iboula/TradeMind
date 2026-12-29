@@ -7,5 +7,5 @@
 - [x] T5 — Stratégies de référence (cassure, hasard)
 - [x] T6 — CLI et rapport JSON
 - [x] T7 — Tests (16), essai sur l'export réel, ADR-0032
-- [ ] T8 — CI verte, revue, puis validation par Ibrahima avant la fusion
-- [ ] T9 — Partie 2 : barres depuis PostgreSQL, rapport qualité exigé ; puis validation statistique (E7)
+- [x] T8 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [ ] T9 — Partie 2 : barres depuis PostgreSQL, rapport qualité exigé (la validation statistique est dans la spec 010)
