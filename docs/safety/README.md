@@ -25,7 +25,7 @@ Code: `src/TradeMind.AI.RiskEngine.*` ([README](../../src/TradeMind.AI.RiskEngin
 - **Costs.** Risk per lot = `((StopDistance / TickSize) + SpreadTicks) * TickValue + CommissionPerQuantity` ([ADR-0026](../adr/ADR-0026-trading-costs-in-risk.md)). Quantities are floored to the lot step.
 - **Insufficient capital.** If the minimum lot would exceed the budget, the trade is refused (`QuantityBelowMinimum`, message "Insufficient capital for this instrument"). The risk is never raised to reach the minimum lot.
 - **Discipline** ([ADR-0027](../adr/ADR-0027-trading-discipline-and-order-kill-switch.md)). `PositionAlreadyOpen` (no averaging down, no pyramiding), `ConsecutiveLossLimitReached` (pause until the next trading day), and after a loss the budget is capped at the risk of the losing trade. `TradingHistoryRequired` when the profile enables these rules and the caller gives no history.
-- **Small-account profile.** `RiskProfile.FromCapital(id, 100 USD)` gives 1 USD per trade, 3 USD per day, 10 USD drawdown, costs required, one position per instrument, a pause after 3 losses, and no risk increase after a loss.
+- **Small-account profile.** `RiskProfile.FromCapital(id, 300 EUR)` gives 3 EUR per trade, 9 EUR per day, 30 EUR drawdown, costs required, one position per instrument, a pause after 3 losses, and no risk increase after a loss.
 
 ## 3. Stored risk approval
 

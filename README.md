@@ -20,14 +20,14 @@ The full chain, with every rejection code, is described in [Order safety chain](
 
 ## Small capital as a design constraint
 
-The reference account is 100 USD. `RiskProfile.FromCapital` turns it into fixed limits: 1 USD per trade (1%), 3 USD per day (3%) and 10 USD of drawdown (10%), with trading costs required and the discipline rules on. Many XAUUSD setups will be refused at this size; that is the intended behaviour, not a bug.
+The reference account is 300 EUR on a VT Markets MT5 demo account in EUR (decided on 29 December 2026; it replaces the original 100 USD). `RiskProfile.FromCapital` turns it into fixed limits: 3 EUR per trade (1%), 9 EUR per day (3%) and 30 EUR of drawdown (10%), with trading costs required and the discipline rules on. The risk profile, the account and the tick value must share one currency, so the profile is in EUR. At the minimum volume of 0.01 lot, 3 EUR allows a stop of about 3.20 USD of price movement on XAUUSD and about 320 USD on BTCUSD, before spread and commission. Many XAUUSD setups will be refused at this size; that is the intended behaviour, not a bug.
 
 ## Where we are (December 2026)
 
 | Gate | Scope | Status |
 | --- | --- | --- |
 | G1 | Repository stabilised, risk engine hardened, execution chain secured (epics E1 to E3) | Done (specs 001 to 006) |
-| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Spec 007 part 1 done (read-only MT5 export, [python/mt5-data](python/mt5-data/README.md)); part 2 (verified load into PostgreSQL, [ADR-0030](docs/adr/ADR-0030-market-history-store.md)) in review |
+| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Spec 007 part 1 done (read-only MT5 export, [python/mt5-data](python/mt5-data/README.md)); part 2 done (verified load into PostgreSQL, [ADR-0030](docs/adr/ADR-0030-market-history-store.md)); next: data quality (FR-03) |
 | G3 | Advisory AI agents (OpenAI and Claude through Microsoft Agent Framework), Blazor dashboard, real-time paper trading (E8 to E10) | Not started |
 | G4 | Compare simulated and observed results on the demo account, then decide on live trading (E11) | Not started |
 
