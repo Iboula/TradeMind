@@ -235,3 +235,81 @@ public sealed class KronosForecastStrategy(TimedSeries forecasts, decimal thresh
         return DataStrategy.Signal(history, expectedPoints > 0 ? TradeSide.Long : TradeSide.Short, stopAtr, targetR, $"Kronos predicts {forecast.Value.Value:P2} in one hour", holdSeconds);
     }
 }
+
+/// <summary>
+/// SMT divergence (ICT), simple version (spec 017). Two correlated markets: the traded one takes out the
+/// extreme of the previous <c>lookback</c> decision bars within the last <c>window</c> bars, the reference market
+/// does not. When the traded market then closes back inside that range and below (above) the previous bar's low
+/// (high), the sweep has failed: trade against it, stop behind the sweep extreme, target in R.
+/// Only completed bars of both markets are read; the reference bars are aggregated to the same decision bars
+/// and a decision bar without reference data gives no signal.
+/// </summary>
+public sealed class SmtDivergenceStrategy(IReadOnlyList<HistoricalBar> referenceMinuteBars, bool inverse = false, int lookback = 20, int window = 3, decimal targetR = 2m, decimal bufferAtr = 0.1m) : IBarStrategy
+{
+    private Dictionary<long, (long High, long Low)>? reference;
+
+    public string Name => $"smt-divergence(lookback={lookback}, window={window}, target={targetR}R{(inverse ? ", inverse correlation" : "")})";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        if (context.PositionOpen || history.Count < lookback + window + 15) return null;
+        reference ??= Aggregate(referenceMinuteBars, context.DecisionTimeframeSeconds);
+        var count = history.Count;
+        var current = history[^1];
+
+        // Prior range: the lookback bars before the window. The window ends with the current bar.
+        long priorHigh = long.MinValue, priorLow = long.MaxValue, refPriorHigh = long.MinValue, refPriorLow = long.MaxValue;
+        for (var index = count - window - lookback; index < count - window; index++)
+        {
+            if (!reference.TryGetValue(history[index].Time, out var r)) return null;
+            priorHigh = Math.Max(priorHigh, history[index].High);
+            priorLow = Math.Min(priorLow, history[index].Low);
+            refPriorHigh = Math.Max(refPriorHigh, r.High);
+            refPriorLow = Math.Min(refPriorLow, r.Low);
+        }
+
+        long sweepHigh = long.MinValue, sweepLow = long.MaxValue, refHigh = long.MinValue, refLow = long.MaxValue;
+        for (var index = count - window; index < count; index++)
+        {
+            if (!reference.TryGetValue(history[index].Time, out var r)) return null;
+            sweepHigh = Math.Max(sweepHigh, history[index].High);
+            sweepLow = Math.Min(sweepLow, history[index].Low);
+            refHigh = Math.Max(refHigh, r.High);
+            refLow = Math.Min(refLow, r.Low);
+        }
+
+        // With an inverse correlation, a new high of the traded market pairs with a new low of the reference.
+        var refMadeHigh = inverse ? refLow < refPriorLow : refHigh > refPriorHigh;
+        var refMadeLow = inverse ? refHigh > refPriorHigh : refLow < refPriorLow;
+        var atr = Indicators.AverageTrueRange(history, 14);
+        if (atr is not > 0) return null;
+        var buffer = (long)Math.Ceiling(atr.Value * bufferAtr);
+        var previous = history[^2];
+
+        if (sweepHigh > priorHigh && !refMadeHigh && current.Close < priorHigh && current.Close < previous.Low)
+        {
+            var stop = sweepHigh - current.Close + buffer;
+            return stop > 0 ? new StrategySignal(TradeSide.Short, stop, (long)Math.Ceiling(stop * targetR), "bearish SMT: high swept without the reference, then rejected") : null;
+        }
+
+        if (sweepLow < priorLow && !refMadeLow && current.Close > priorLow && current.Close > previous.High)
+        {
+            var stop = current.Close - sweepLow + buffer;
+            return stop > 0 ? new StrategySignal(TradeSide.Long, stop, (long)Math.Ceiling(stop * targetR), "bullish SMT: low swept without the reference, then rejected") : null;
+        }
+
+        return null;
+    }
+
+    private static Dictionary<long, (long High, long Low)> Aggregate(IReadOnlyList<HistoricalBar> bars, int seconds)
+    {
+        var result = new Dictionary<long, (long High, long Low)>();
+        foreach (var bar in bars)
+        {
+            var start = bar.Time - (bar.Time % seconds);
+            result[start] = result.TryGetValue(start, out var range) ? (Math.Max(range.High, bar.High), Math.Min(range.Low, bar.Low)) : (bar.High, bar.Low);
+        }
+
+        return result;
+    }
+}

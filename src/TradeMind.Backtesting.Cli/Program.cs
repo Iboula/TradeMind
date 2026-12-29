@@ -281,7 +281,15 @@ public static class Program
         var kronos = options.TryGetValue("kronos", out var kronosPath)
             ? new TimedSeries(ExternalDataReaders.KronosForecasts(File.ReadLines(kronosPath), clock))
             : null;
-        return new ExternalMarketData(funding, openInterest, ratio, events, kronos);
+        IReadOnlyList<HistoricalBar>? reference = null;
+        if (options.TryGetValue("reference", out var referencePath))
+        {
+            var referenceSet = Mt5DatasetReader.ReadBars(referencePath);
+            reference = referenceSet.Bars;
+            Console.WriteLine($"  Reference market: {referenceSet.Manifest.Instrument}, {reference.Count} bars.");
+        }
+
+        return new ExternalMarketData(funding, openInterest, ratio, events, kronos, reference);
     }
 
     private static IEnumerable<string[]> ZipLines(string directory)

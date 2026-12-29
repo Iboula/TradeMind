@@ -114,4 +114,27 @@ public sealed class ExternalDataTests
         Assert.Equal(TradeSide.Short, signal!.Side); // 09:30 to 10:00 went down
         Assert.Equal(30 * 60, signal.MaxHoldingSeconds);
     }
+
+    [Fact]
+    public void TheSmtStrategySellsAFailedSweepThatTheReferenceDidNotConfirm()
+    {
+        static List<HistoricalBar> Range(int count) =>
+            [.. Enumerable.Range(0, count).Select(index => new HistoricalBar(1_800_000_000L + index * 900L, 100000, 100100, 99900, 100000, 10, 10, 0))];
+        var bars = Range(40);
+        bars[38] = bars[38] with { High = 100300, Close = 100050 };
+        bars[39] = bars[39] with { Open = 100050, Low = 99800, Close = 99850 };
+        var context = new StrategyContext(0.01m, 900, false);
+
+        var unconfirmed = new SmtDivergenceStrategy(Range(40), lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
+        var confirmedReference = Range(40);
+        confirmedReference[38] = confirmedReference[38] with { High = 100300 };
+        var confirmed = new SmtDivergenceStrategy(confirmedReference, lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
+        var missingReference = new SmtDivergenceStrategy(Range(30), lookback: 20, window: 2).OnBarClose(bars, context);
+
+        Assert.Equal(TradeSide.Short, unconfirmed!.Side);
+        Assert.Equal(100300 - 99850, unconfirmed.StopPoints);
+        Assert.Equal(2 * (100300 - 99850), unconfirmed.TargetPoints);
+        Assert.Null(confirmed); // both markets made the new high: no divergence
+        Assert.Null(missingReference);
+    }
 }
