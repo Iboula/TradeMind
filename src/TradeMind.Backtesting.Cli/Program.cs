@@ -29,7 +29,7 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" ? args[0] : null;
+        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" or "forward" ? args[0] : null;
         var validate = command is not null;
         var options = ParseOptions(validate ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
@@ -46,10 +46,28 @@ public static class Program
                 if (dataset.Bars.Count < 2) throw new ArgumentException("The --from/--to window holds fewer than two bars.");
             }
 
+            // Forward test (spec 016): only bars from the registered start, which did not exist when the variants were frozen.
+            var plan = command == "forward"
+                ? ForwardPlan.Read(options.GetValueOrDefault("plan") ?? throw new ArgumentException("forward needs --plan <forward-plan.json>, the pre-registered test."))
+                : null;
+            if (plan is not null)
+            {
+                if (!string.Equals(plan.Instrument, dataset.Manifest.Instrument, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException($"The forward plan is for {plan.Instrument}, the bars for {dataset.Manifest.Instrument}.");
+                plan.Candidate(options.GetValueOrDefault("strategy", ""), options.GetValueOrDefault("variant") ?? throw new ArgumentException("forward needs --variant with a registered variant label."));
+                if (options.ContainsKey("capital")) throw new ArgumentException("forward uses the plan's capital; --capital is not allowed.");
+                options["capital"] = plan.Capital.ToString(CultureInfo.InvariantCulture);
+                if (options.ContainsKey("spread")) throw new ArgumentException("forward uses the plan's spread; --spread is not allowed.");
+                options["spread"] = plan.SpreadPoints.ToString(CultureInfo.InvariantCulture);
+                dataset = dataset with { Bars = dataset.Bars.Where(bar => bar.Time >= plan.StartServerTime).ToArray() };
+                if (dataset.Bars.Count < 2) throw new ArgumentException($"No bars yet from {plan.StartServerDay}: export again after the start.");
+            }
+
             // Reserved final period (spec 011): only the holdout command may read it.
             var holdoutFrom = ServerDay(options.GetValueOrDefault("holdout-from", DefaultHoldoutFrom));
             var reserved = dataset.Bars.Count(bar => bar.Time >= holdoutFrom);
-            dataset = dataset with { Bars = command == "holdout" ? dataset.Bars.Where(bar => bar.Time >= holdoutFrom).ToArray() : dataset.Bars.Where(bar => bar.Time < holdoutFrom).ToArray() };
+            if (plan is not null) reserved = 0;
+            else dataset = dataset with { Bars = command == "holdout" ? dataset.Bars.Where(bar => bar.Time >= holdoutFrom).ToArray() : dataset.Bars.Where(bar => bar.Time < holdoutFrom).ToArray() };
             if (dataset.Bars.Count < 2) throw new ArgumentException(command == "holdout" ? "No bars in the reserved period." : "Every bar is in the reserved period.");
             if (command != "holdout" && reserved > 0)
                 Console.WriteLine($"  Reserved period from {options.GetValueOrDefault("holdout-from", DefaultHoldoutFrom)} left out ({reserved} bars); only the holdout command reads it.");
@@ -144,6 +162,21 @@ public static class Program
                         DateTimeOffset.UtcNow, dataset.Manifest.Instrument, strategyName, label, clock.ToUtc(dataset.Bars[0].Time), trial, significance,
                         report.Verdict, report.OutOfSample.Trades, report.OutOfSample.AverageR, report.OutOfSample.NetProfit, report.Benchmark.PValueAverageR));
                     Console.WriteLine($"  Reserved-period trial {trial} on {dataset.Manifest.Instrument}: threshold p < {significance}; recorded in {ledgerPath}.");
+                }
+                else if (command == "forward")
+                {
+                    var label = options["variant"];
+                    var variant = variants.FirstOrDefault(item => item.Label == label)
+                        ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    validationSettings = validationSettings with { Significance = plan!.Significance, RandomRuns = HoldoutLedger.RandomRunsFor(plan.Significance) };
+                    report = await validator.ConfirmAsync(dataset, strategyName, variant, settings, validationSettings, CancellationToken.None, monthlyRestart: true).ConfigureAwait(false);
+                    PrintValidation(report, contract.AccountCurrency);
+                    if (options.TryGetValue("out", out var forwardPath)) await File.WriteAllTextAsync(forwardPath, JsonSerializer.Serialize(report, Json)).ConfigureAwait(false);
+                    var due = plan.IsDecisionDue(report.OutOfSample.Trades, dataset.Bars[^1].Time);
+                    Console.WriteLine(due
+                        ? $"  FORWARD DECISION DUE: the verdict above is the result of the pre-registered test (p < {plan.Significance})."
+                        : $"  FORWARD IN PROGRESS: {report.OutOfSample.Trades} of {plan.MinimumTrades} trades, decision on {plan.DecisionServerDay} at the latest. The verdict above is not a result yet.");
+                    return due ? report.Verdict switch { ValidationVerdict.Edge => 0, ValidationVerdict.NoEdge => 7, _ => 8 } : 9;
                 }
                 else if (command == "walk-forward")
                 {
@@ -301,6 +334,8 @@ public static class Program
             robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
             holdout: one frozen --variant on the reserved period (from --holdout-from, default 2026-09-01), recorded in
             --ledger after a passed --robustness-report; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
+            forward: one --variant registered in --plan <forward-plan.json>, on bars from the plan's start only (spec 016);
+            the verdict counts once the plan's trade count or decision date is reached (exit 9 while in progress). No order is sent.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
             bars, spread = 99th percentile of the bar spreads unless given (use the tick spread when known).

@@ -19,6 +19,9 @@ public static class HoldoutLedger
     /// </summary>
     public static readonly IReadOnlySet<string> SeenReservedPeriod = new HashSet<string>(StringComparer.Ordinal) { "donchian", "opening-range", "ema-pullback" };
 
+    /// <summary>Instrument and strategy pairs that read the reserved period outside the ledger (spec 016 incident of 2026-12-29).</summary>
+    public static readonly IReadOnlySet<(string Instrument, string Strategy)> SeenReservedPeriodOn = new HashSet<(string, string)> { ("NAS100", "rsi2-calm") };
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -40,6 +43,8 @@ public static class HoldoutLedger
         ArgumentNullException.ThrowIfNull(entries);
         if (SeenReservedPeriod.Contains(strategy))
             throw new InvalidOperationException($"{strategy} was tuned and judged on September to December 2026 (spec 010); the reserved period is not new for it.");
+        if (SeenReservedPeriodOn.Contains((instrument, strategy)))
+            throw new InvalidOperationException($"{strategy} on {instrument} already read the reserved period by mistake on 2026-12-29 (spec 016); it is not new for it.");
         if (entries.Any(entry => entry.Instrument == instrument && entry.Strategy == strategy && entry.Variant == variant))
             throw new InvalidOperationException($"{strategy} ({variant}) on {instrument} has already used the reserved period; it cannot be tested there again.");
         var trial = entries.Count(entry => entry.Instrument == instrument) + 1;

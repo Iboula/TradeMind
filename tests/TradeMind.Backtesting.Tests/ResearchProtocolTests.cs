@@ -24,6 +24,8 @@ public sealed class ResearchProtocolTests
         Assert.Equal(600, HoldoutLedger.RandomRunsFor(significance));
         Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next(entries, "BTCUSD", "rsi2-pullback", "a"));
         Assert.Equal((1, 0.05m), HoldoutLedger.Next([], "BTCUSD", "squeeze-breakout", "a"));
+        Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next([], "NAS100", "rsi2-calm", "ratio<1, rsi=10, target=1.5R"));
+        Assert.Equal((1, 0.05m), HoldoutLedger.Next([], "NAS100", "rsi2-pullback", "rsi=10, stop=1.5xATR, target=2R"));
         // Families that already saw September to December 2026 in spec 010 are refused.
         Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next([], "BTCUSD", "donchian", "a"));
     }

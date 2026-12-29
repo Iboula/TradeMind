@@ -1,0 +1,15 @@
+{
+  "instrument": "NAS100",
+  "start_server_day": "2027-01-01",
+  "decision_server_day": "2027-12-31",
+  "minimum_trades": 100,
+  "significance": 0.025,
+  "capital": 300,
+  "spread_points": 100,
+  "candidates": [
+    { "strategy": "rsi2-calm", "variant": "ratio<1, rsi=10, target=1.5R" },
+    { "strategy": "rsi2-pullback", "variant": "rsi=10, stop=1.5xATR, target=2R" }
+  ],
+  "registered_on": "2026-12-29",
+  "rationale": "Spec 016. The two Nasdaq mean-reversion variants of spec 015, frozen, at the project's reference capital of 300 EUR with the risk engine (1% per trade, minimum lot 0.1). At 300 EUR the risk engine refuses every signal whose stop exceeds about 32 index points, which acts as a calm-market filter: at a simulated 3,000 EUR the same signals have no edge (+0.02R), so the filter is part of what is tested. Judged on bars from 1 January 2027 only. Each candidate must reach p < 0.025 (0.05 split over 2 candidates) against random entries, a 95% interval above zero and at least 30 trades. The verdict counts at 100 trades or on 31 December 2027, whichever comes first. No order is sent."
+}

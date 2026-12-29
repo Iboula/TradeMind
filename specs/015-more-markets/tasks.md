@@ -5,4 +5,4 @@
 - [x] Famille `session-momentum` et son test
 - [x] Walk-forward des familles existantes sur les 5 marchés
 - [x] Robustesse des deux candidats Nasdaq
-- [ ] Décision d'Ibrahima sur la suite (test en avant sur la démo, ou autre)
+- [x] Décision d'Ibrahima : test en avant sans ordre (spec 016)
