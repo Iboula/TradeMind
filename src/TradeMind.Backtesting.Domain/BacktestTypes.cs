@@ -151,3 +151,8 @@ public sealed record HoldoutEntry(
     decimal AverageR,
     decimal NetProfit,
     decimal PValueAverageR);
+
+public sealed record RobustnessCase(string Name, BacktestStatistics Statistics, bool Passed);
+
+/// <summary>Stress tests of one frozen variant (spec 013). It passes only if every case stays profitable.</summary>
+public sealed record RobustnessReport(string Strategy, string Variant, string Instrument, DateTimeOffset FromUtc, DateTimeOffset ToUtc, IReadOnlyList<RobustnessCase> Cases, bool Passed);

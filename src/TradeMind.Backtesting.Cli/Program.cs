@@ -29,7 +29,7 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" ? args[0] : null;
+        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" ? args[0] : null;
         var validate = command is not null;
         var options = ParseOptions(validate ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
@@ -106,6 +106,25 @@ public static class Program
                     InSampleShare: Number(options, "split", 0.6m),
                     RandomRuns: (int)Number(options, "random-runs", 200m),
                     MinimumTrades: (int)Number(options, "min-trades", 30m));
+                if (command == "robustness")
+                {
+                    var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("robustness needs --variant with the frozen variant label.");
+                    var variant = variants.FirstOrDefault(item => item.Label == label)
+                        ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    var doubled = settings with
+                    {
+                        Instrument = contract.ToRiskSpecification(commission * 2, spread * 2),
+                        Costs = settings.Costs with { SpreadPoints = spread * 2, RoundTripCommissionPerLot = commission * 2 }
+                    };
+                    var robustness = await new RobustnessCheck(new BacktestEngine()).RunAsync(dataset, strategyName, variant, settings, doubled, CancellationToken.None).ConfigureAwait(false);
+                    Console.WriteLine($"{strategyName} ({label}) on {robustness.Instrument}, {robustness.FromUtc:yyyy-MM-dd} to {robustness.ToUtc:yyyy-MM-dd} UTC, monthly restarts:");
+                    foreach (var item in robustness.Cases)
+                        Console.WriteLine($"  {(item.Passed ? "ok  " : "FAIL")} {item.Name,-30} {item.Statistics.Trades,5} trades {item.Statistics.AverageR,8}R {item.Statistics.NetProfit,10} {contract.AccountCurrency}");
+                    Console.WriteLine($"  ROBUSTNESS: {(robustness.Passed ? "PASSED" : "FAILED")}");
+                    if (options.TryGetValue("out", out var robustnessPath)) await File.WriteAllTextAsync(robustnessPath, JsonSerializer.Serialize(robustness, Json)).ConfigureAwait(false);
+                    return robustness.Passed ? 0 : 7;
+                }
+
                 var validator = new StrategyValidator(new BacktestEngine());
                 ValidationReport report;
                 if (command == "holdout")
@@ -114,6 +133,10 @@ public static class Program
                     var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("holdout needs --variant with the frozen variant label.");
                     var variant = variants.FirstOrDefault(item => item.Label == label)
                         ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    var robustnessFile = options.GetValueOrDefault("robustness-report") ?? throw new ArgumentException("holdout needs --robustness-report: the variant must first pass the robustness command on the research period.");
+                    var passed = JsonSerializer.Deserialize<RobustnessReport>(await File.ReadAllTextAsync(robustnessFile).ConfigureAwait(false), Json);
+                    if (passed is null || !passed.Passed || passed.Strategy != strategyName || passed.Variant != label || passed.Instrument != dataset.Manifest.Instrument)
+                        throw new InvalidOperationException("The robustness report is missing, failed, or is for another strategy, variant or instrument.");
                     var (trial, significance) = HoldoutLedger.Next(HoldoutLedger.Read(ledgerPath), dataset.Manifest.Instrument, strategyName, label);
                     validationSettings = validationSettings with { Significance = significance, Trials = trial, RandomRuns = HoldoutLedger.RandomRunsFor(significance) };
                     report = await validator.ConfirmAsync(dataset, strategyName, variant, settings, validationSettings, CancellationToken.None, monthlyRestart: true).ConfigureAwait(false);
@@ -272,8 +295,9 @@ public static class Program
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
             --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
+            robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
             holdout: one frozen --variant on the reserved period (from --holdout-from, default 2026-09-01), recorded in
-            --ledger; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
+            --ledger after a passed --robustness-report; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
             bars, spread = 99th percentile of the bar spreads unless given (use the tick spread when known).
