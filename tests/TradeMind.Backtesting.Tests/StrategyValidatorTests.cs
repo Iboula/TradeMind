@@ -1,0 +1,93 @@
+using TradeMind.Backtesting.Application;
+using TradeMind.Backtesting.Application.Strategies;
+using TradeMind.Backtesting.Application.Validation;
+using TradeMind.Backtesting.Domain;
+using TradeMind.MarketHistory.Domain;
+using static TradeMind.Backtesting.Tests.BacktestTestData;
+
+namespace TradeMind.Backtesting.Tests;
+
+public sealed class StrategyValidatorTests
+{
+    private static readonly ValidationSettings Fast = new(RandomRuns: 20, BootstrapIterations: 2_000, MinimumTrades: 3, MinimumInSampleTrades: 1);
+
+    [Fact]
+    public void TheSplitCutsByTimeWithoutOverlap()
+    {
+        var dataset = Dataset(Flat(1000));
+
+        var (inSample, outOfSample) = StrategyValidator.Split(dataset, 0.6m);
+
+        Assert.Equal(1000, inSample.Bars.Count + outOfSample.Bars.Count);
+        Assert.True(inSample.Bars[^1].Time < outOfSample.Bars[0].Time);
+        Assert.Equal(dataset.Bars[600].Time, outOfSample.Bars[0].Time); // cut at 60% of 999 minutes = minute 599.4
+    }
+
+    [Fact]
+    public void TheBootstrapIntervalContainsTheMeanAndIsAboveZeroForClearlyPositiveTrades()
+    {
+        var clear = StrategyValidator.Bootstrap([2m, 1.5m, 2m, -1m, 2m, 1m, 2m, 2m, -1m, 2m, 1.8m, 2m], 5_000, 1);
+        var noisy = StrategyValidator.Bootstrap([2m, -1m, -1m, 2m, -1m, -1m], 5_000, 1);
+        var empty = StrategyValidator.Bootstrap([], 5_000, 1);
+
+        Assert.InRange(clear.Mean, clear.Lower95, clear.Upper95);
+        Assert.True(clear.Lower95 > 0);
+        Assert.True(noisy.Lower95 < 0 && noisy.Upper95 > 0);
+        Assert.Equal(1m, empty.ProbabilityMeanAtOrBelowZero);
+    }
+
+    [Fact]
+    public async Task WithoutEnoughTradesTheVerdictIsInconclusive()
+    {
+        var variants = new[] { new StrategyVariant("never trades", _ => new ScriptedStrategy()) };
+
+        var report = await new StrategyValidator(new BacktestEngine())
+            .ValidateAsync(Dataset(Flat(2000)), "scripted", variants, Settings(), Fast, CancellationToken.None);
+
+        Assert.Equal(ValidationVerdict.Inconclusive, report.Verdict);
+        Assert.Equal(0, report.OutOfSample.Trades);
+    }
+
+    [Fact]
+    public async Task TheVariantIsChosenInSampleOnlyAndJudgedOnDataItNeverSaw()
+    {
+        // Price rises during the first 60%, then falls: "always long" wins in sample and must lose out of sample.
+        var bars = Trend(6000, turnAt: 3600);
+        var variants = new[]
+        {
+            new StrategyVariant("always long", _ => new AlwaysStrategy(TradeSide.Long)),
+            new StrategyVariant("always short", _ => new AlwaysStrategy(TradeSide.Short)),
+        };
+
+        var report = await new StrategyValidator(new BacktestEngine())
+            .ValidateAsync(Dataset(bars), "always", variants, Settings(), Fast, CancellationToken.None);
+
+        Assert.Equal("always long", report.SelectedVariant);
+        Assert.True(report.Variants.Single(item => item.Label == "always long").InSample.NetProfit > 0);
+        Assert.True(report.OutOfSample.NetProfit < 0);
+        Assert.Equal(ValidationVerdict.NoEdge, report.Verdict);
+        Assert.Contains(report.Reasons, reason => reason.Contains("net result", StringComparison.Ordinal));
+    }
+
+    private static List<HistoricalBar> Trend(int count, int turnAt)
+    {
+        var bars = new List<HistoricalBar>(count);
+        long price = 100000;
+        for (var index = 0; index < count; index++)
+        {
+            var open = price;
+            price += index < turnAt ? 2 : -2;
+            bars.Add(new HistoricalBar(Start + (index * 60L), open, Math.Max(open, price) + 1, Math.Min(open, price) - 1, price, 10, 10, 0));
+        }
+
+        return bars;
+    }
+
+    private sealed class AlwaysStrategy(TradeSide side) : IBarStrategy
+    {
+        public string Name => $"always {side}";
+
+        public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context) =>
+            context.PositionOpen ? null : new StrategySignal(side, 100, 200, "always");
+    }
+}
