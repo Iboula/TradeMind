@@ -11,7 +11,7 @@ import pytest
 from fake_terminal import FakeTerminal, bar, epoch, tick
 from trademind_mt5 import export
 from trademind_mt5.cli import run
-from trademind_mt5.history import import_bars, import_ticks, windows
+from trademind_mt5.history import IncompleteHistory, check_coverage, import_bars, import_ticks, windows
 from trademind_mt5.models import to_points
 from trademind_mt5.specs import filling_modes, read_contract_spec
 from trademind_mt5.terminal import DemoAccountRequired
@@ -135,6 +135,32 @@ def test_cli_refuses_a_live_account_with_exit_code_2(tmp_path: Path) -> None:
     assert run(["specs", "--symbol", "XAUUSD-VIP", "--out", str(tmp_path)], lambda: terminal, lambda: NOW) == 2
     assert list(tmp_path.iterdir()) == []
     assert terminal.closed
+
+
+def test_cli_refuses_history_that_starts_late_like_the_max_bars_limit(tmp_path: Path) -> None:
+    # Real case: requested from 1 September, the terminal only returned bars from 16 September.
+    late = epoch(START + timedelta(days=15))
+    terminal = FakeTerminal(bars=[bar(late + index * 60) for index in range(3)] + [bar(epoch(START + timedelta(days=29)))])
+    args = ["bars", "--symbol", "XAUUSD-VIP", "--timeframe", "M1", "--from", "2026-01-01", "--to", "2026-01-31", "--out", str(tmp_path)]
+
+    assert run(args, lambda: terminal, lambda: NOW) == 4
+    assert list(tmp_path.iterdir()) == []
+
+    assert run([*args, "--allow-partial"], lambda: terminal, lambda: NOW) == 0
+    assert len(list(tmp_path.glob("*.manifest.json"))) == 1
+
+
+def test_coverage_accepts_a_weekend_at_the_edges_and_refuses_a_missing_end() -> None:
+    friday_close = epoch(datetime(2026, 1, 2, 23, 59, tzinfo=timezone.utc))
+    monday_open = epoch(datetime(2026, 1, 5, 1, 0, tzinfo=timezone.utc))
+    terminal = FakeTerminal(bars=[bar(monday_open), bar(friday_close + 7 * 86400)])
+    bars = import_bars(terminal, "XAUUSD-VIP", "M1", Decimal("0.01"), datetime(2026, 1, 3, tzinfo=timezone.utc), datetime(2026, 1, 10, tzinfo=timezone.utc))
+    check_coverage(bars, datetime(2026, 1, 3, tzinfo=timezone.utc), datetime(2026, 1, 10, tzinfo=timezone.utc))
+
+    with pytest.raises(IncompleteHistory):
+        check_coverage(bars, datetime(2026, 1, 3, tzinfo=timezone.utc), datetime(2026, 1, 20, tzinfo=timezone.utc))
+    with pytest.raises(IncompleteHistory):
+        check_coverage([], START, START + timedelta(days=1))
 
 
 def test_filling_mode_flags() -> None:

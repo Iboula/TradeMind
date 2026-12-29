@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>trademind-market-history</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TradeMind.MarketHistory.Infrastructure\TradeMind.MarketHistory.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -244,6 +244,25 @@ foreach ($projectFile in $projects) {
             }
         }
     }
+
+    if ($projectName -eq 'TradeMind.MarketHistory.Domain' -and $projectReferences.Count -gt 0) {
+        $violations.Add("${projectName}: the market history domain must not reference another project.")
+    }
+
+    if ($projectName -eq 'TradeMind.MarketHistory.Application') {
+        $allowedReferences = @('TradeMind.MarketHistory.Domain', 'TradeMind.AI.RiskEngine.Domain')
+        foreach ($reference in $projectReferences) {
+            $referenceName = Get-ReferencedProjectName ([string]$reference.Include)
+            if ($referenceName -notin $allowedReferences) {
+                $violations.Add("${projectName}: market history application references an unexpected project ($referenceName).")
+            }
+        }
+        foreach ($package in $packageReferences) {
+            if ([string]$package.Include -match '(?i)(EntityFramework|Npgsql|AspNetCore)') {
+                $violations.Add("${projectName}: application code must not reference database or HTTP packages ($($package.Include)).")
+            }
+        }
+    }
 }
 
 if ($violations.Count -gt 0) {
