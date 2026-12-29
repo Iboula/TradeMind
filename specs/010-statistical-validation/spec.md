@@ -23,10 +23,17 @@ Un backtest positif ne prouve rien : en essayant assez de réglages, on finit to
   - retour sur moyenne mobile dans la tendance (EMA 20/50, stop 0,75/1/1,5 ATR, objectif 1,5/2/3 R).
 - Rapport JSON avec `--out` : tous les réglages testés, le réglage retenu, les résultats de validation, l'intervalle, l'étalon, le verdict et ses raisons.
 
-## Hors périmètre (partie 2)
+## Partie 2 : confirmation sur l'export long
 
-- Walk-forward glissant sur plusieurs fenêtres, dès que l'export long (depuis le 1er janvier 2025) est reçu.
-- Correction pour le nombre de stratégies essayées (par exemple seuil de Bonferroni ou test de White).
+- `trademind-backtest confirm --variant "<réglage>"` : un réglage figé à l'avance est jugé sur toute la fenêtre choisie, avec les mêmes critères, sans aucune mise au point.
+- `--from` / `--to` (date serveur, fin exclue) limitent la période ; utilisable avec toutes les commandes.
+- `--restart monthly` (validate et confirm) : chaque mois calendaire repart des mêmes 300 € avec un historique de risque neuf, comme si le compte était renfloué ; les trades de tous les mois sont mis en commun, l'étalon au hasard aussi. Sans cela, un seul arrêt au drawdown de 10 % au début d'une longue période termine le test après quelques trades (constaté : 14 trades sur 20 mois). Le moteur de risque n'est pas modifié.
+- Le backtest simple affiche les cinq principales raisons de refus du moteur de risque.
+
+## Hors périmètre
+
+- Walk-forward glissant (plusieurs couples mise au point / validation).
+- Correction pour le nombre de stratégies essayées (Bonferroni, test de White).
 - Lecture des barres depuis PostgreSQL et rapport qualité exigé (spec 009 partie 2).
 
 ## Scénarios d'acceptation
@@ -35,6 +42,7 @@ Un backtest positif ne prouve rien : en essayant assez de réglages, on finit to
 - **S2** Des trades nettement gagnants donnent un intervalle au-dessus de zéro ; des trades mélangés donnent un intervalle qui contient zéro.
 - **S3** Sans assez de trades en validation, le verdict est INCONCLUSIVE.
 - **S4** Le réglage est choisi sur la première partie seulement : sur un marché qui monte puis baisse, « toujours acheteur » est retenu puis perd en validation, verdict NOEDGE.
+- **S5** Redémarrage mensuel : sur 40 jours de baisse, « toujours acheteur » trade de nouveau le deuxième mois au lieu de rester bloqué par le drawdown ; tous les trades sont mis en commun.
 
 ## Premier résultat (export du 1er septembre au 29 décembre 2026, 300 €)
 
@@ -48,3 +56,17 @@ Mise au point du 1er septembre au 11 novembre, validation du 11 novembre au 28 d
 | Or, toutes | 0 à 2 | — | — | — | INCONCLUSIVE (lot minimum trop gros pour 3 € de risque) |
 
 Le retour sur EMA est le seul candidat sérieux, mais sur 6 semaines seulement, et après avoir essayé environ 80 réglages au total : il doit être revalidé sur l'export long avant toute conclusion.
+
+## Résultat sur l'export long (1er janvier 2025 au 28 décembre 2026, 300 €, redémarrage mensuel)
+
+**Confirmation du candidat**, réglages figés (EMA 20/50, stop 1,5 ATR, objectif 2 R, 15 min), sur janvier 2025 à août 2026, jamais vus : 778 trades, −120,04 €, espérance −0,07 R [−0,16 ; +0,02], le hasard fait aussi bien dans 47 % des cas. **Candidat écarté** : son résultat de fin 2026 était de la chance.
+
+**Validation complète** (mise au point janvier 2025 à mars 2026, validation mars à décembre 2026) :
+
+| Stratégie (Bitcoin, 15 min) | Trades | Net | Espérance (intervalle 95 %) | Hasard aussi bon | Verdict |
+|---|---|---|---|---|---|
+| Retour sur EMA | 578 | +38,00 € | +0,02 R [−0,09 ; +0,13] | 5,0 % | NOEDGE |
+| Cassure Donchian | 347 | −54,92 € | −0,09 R [−0,26 ; +0,07] | 64 % | NOEDGE |
+| Séance d'ouverture | 144 | −26,89 € | −0,11 R [−0,29 ; +0,07] | 66 % | NOEDGE |
+
+Or : 0 trade pour les trois stratégies. Avec 300 € et 1 % (3 €), le lot minimum de 0,01 n'autorise qu'un stop d'environ 3 $, plus petit que le bruit normal de l'or sur 15 minutes.

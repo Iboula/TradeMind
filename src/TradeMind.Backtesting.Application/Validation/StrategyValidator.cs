@@ -28,7 +28,8 @@ public sealed class StrategyValidator(BacktestEngine engine)
         IReadOnlyList<StrategyVariant> variants,
         BacktestSettings settings,
         ValidationSettings validation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool monthlyRestart = false)
     {
         ArgumentNullException.ThrowIfNull(dataset);
         ArgumentNullException.ThrowIfNull(variants);
@@ -39,11 +40,13 @@ public sealed class StrategyValidator(BacktestEngine engine)
 
         var (inSample, outOfSample) = Split(dataset, validation.InSampleShare);
 
+        IReadOnlyList<HistoricalBarDataset> inWindows = monthlyRestart ? Months(inSample) : [inSample];
+        IReadOnlyList<HistoricalBarDataset> outWindows = monthlyRestart ? Months(outOfSample) : [outOfSample];
         var results = new List<(StrategyVariant Variant, BacktestStatistics Statistics)>();
         foreach (var variant in variants)
         {
-            var result = await engine.RunAsync(inSample, variant.Factory(inSample.Bars), settings, cancellationToken).ConfigureAwait(false);
-            results.Add((variant, result.Statistics));
+            var runs = await RunWindowsAsync(inWindows, variant.Factory, settings, cancellationToken).ConfigureAwait(false);
+            results.Add((variant, Combine(runs)));
         }
 
         // Best in-sample expectancy among variants with enough trades; otherwise the one with the most trades.
@@ -52,13 +55,90 @@ public sealed class StrategyValidator(BacktestEngine engine)
             ? eligible.OrderByDescending(item => item.Statistics.AverageR).ThenByDescending(item => item.Statistics.Trades).First()
             : results.OrderByDescending(item => item.Statistics.Trades).First();
 
-        var oos = await engine.RunAsync(outOfSample, selected.Variant.Factory(outOfSample.Bars), settings, cancellationToken).ConfigureAwait(false);
-        var rMultiples = oos.Trades.Select(trade => trade.RMultiple).ToArray();
+        return await JudgeAsync(dataset, strategyName, inSample.Bars[0].Time, outWindows, selected.Variant, results.Select(item => new VariantResult(item.Variant.Label, item.Statistics)).ToArray(), settings, validation, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Confirmation on fresh data: one variant whose parameters are frozen beforehand, judged on the whole
+    /// dataset with the same criteria, without any tuning.
+    /// </summary>
+    /// <remarks>
+    /// With <paramref name="monthlyRestart"/>, each calendar month (server time) starts again from the same
+    /// capital with a fresh risk history, as if the account were refilled; trades are pooled across months.
+    /// Without it, one drawdown stop early in a long period would end the test after a handful of trades.
+    /// </remarks>
+    public Task<ValidationReport> ConfirmAsync(HistoricalBarDataset dataset, string strategyName, StrategyVariant variant, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken, bool monthlyRestart = false)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        ArgumentNullException.ThrowIfNull(variant);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(validation);
+        if (dataset.Bars.Count < 2) throw new ArgumentException("At least two bars are required.", nameof(dataset));
+        IReadOnlyList<HistoricalBarDataset> windows = monthlyRestart ? Months(dataset) : [dataset];
+        return JudgeAsync(dataset, strategyName, dataset.Bars[0].Time, windows, variant, [], settings, validation, cancellationToken);
+    }
+
+    public static IReadOnlyList<HistoricalBarDataset> Months(HistoricalBarDataset dataset)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        return dataset.Bars
+            .GroupBy(bar => { var time = DateTimeOffset.FromUnixTimeSeconds(bar.Time); return (time.Year * 12) + time.Month; })
+            .Select(group => dataset with { Bars = group.ToArray() })
+            .Where(window => window.Bars.Count >= 2)
+            .ToArray();
+    }
+
+    /// <summary>Pools several independent runs (one per window) into one set of statistics.</summary>
+    public static BacktestStatistics Combine(IReadOnlyList<BacktestResult> runs)
+    {
+        ArgumentNullException.ThrowIfNull(runs);
+        if (runs.Count == 1) return runs[0].Statistics;
+        var trades = runs.SelectMany(run => run.Trades).ToArray();
+        var wins = trades.Where(trade => trade.NetProfit > 0).ToArray();
+        var losses = trades.Where(trade => trade.NetProfit <= 0).ToArray();
+        var net = trades.Sum(trade => trade.NetProfit);
+        var grossProfit = wins.Sum(trade => trade.NetProfit);
+        var grossLoss = losses.Sum(trade => trade.NetProfit);
+        int streak = 0, worst = 0;
+        foreach (var trade in trades)
+        {
+            streak = trade.NetProfit <= 0 ? streak + 1 : 0;
+            worst = Math.Max(worst, streak);
+        }
+
+        var start = runs[0].Statistics.StartingCapital;
+        return new BacktestStatistics(
+            trades.Length, wins.Length, losses.Length,
+            trades.Length == 0 ? 0 : Math.Round(100m * wins.Length / trades.Length, 2),
+            net, grossProfit, grossLoss,
+            grossLoss == 0 ? null : Math.Round(grossProfit / -grossLoss, 3),
+            trades.Length == 0 ? 0 : Math.Round(net / trades.Length, 2),
+            trades.Length == 0 ? 0 : Math.Round(trades.Average(trade => trade.RMultiple), 3),
+            wins.Length == 0 ? 0 : Math.Round(wins.Average(trade => trade.NetProfit), 2),
+            losses.Length == 0 ? 0 : Math.Round(losses.Average(trade => trade.NetProfit), 2),
+            runs.Max(run => run.Statistics.MaximumDrawdown), runs.Max(run => run.Statistics.MaximumDrawdownPercent), worst,
+            runs.Sum(run => run.Statistics.TotalSpreadCost), runs.Sum(run => run.Statistics.TotalCommission), runs.Sum(run => run.Statistics.TotalSwap),
+            start, start + net, start == 0 ? 0 : Math.Round(100m * net / start, 2),
+            runs.Sum(run => run.Statistics.Signals), runs.Sum(run => run.Statistics.RejectedSignals), runs.Sum(run => run.Statistics.SignalsSkippedAfterGap));
+    }
+
+    private async Task<BacktestResult[]> RunWindowsAsync(IReadOnlyList<HistoricalBarDataset> windows, Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory, BacktestSettings settings, CancellationToken cancellationToken)
+    {
+        var results = new BacktestResult[windows.Count];
+        for (var index = 0; index < windows.Count; index++)
+            results[index] = await engine.RunAsync(windows[index], factory(windows[index].Bars), settings, cancellationToken).ConfigureAwait(false);
+        return results;
+    }
+
+    private async Task<ValidationReport> JudgeAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, StrategyVariant selected, IReadOnlyList<VariantResult> variants, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
+    {
+        var runs = await RunWindowsAsync(windows, selected.Factory, settings, cancellationToken).ConfigureAwait(false);
+        var rMultiples = runs.SelectMany(run => run.Trades).Select(trade => trade.RMultiple).ToArray();
         var interval = Bootstrap(rMultiples, validation.BootstrapIterations, validation.Seed);
-        var benchmark = await RandomBenchmarkAsync(outOfSample, oos, settings, validation, cancellationToken).ConfigureAwait(false);
+        var benchmark = await RandomBenchmarkAsync(windows, Combine(runs), settings, validation, cancellationToken).ConfigureAwait(false);
 
         var reasons = new List<string>();
-        var statistics = oos.Statistics;
+        var statistics = Combine(runs);
         ValidationVerdict verdict;
         if (statistics.Trades < validation.MinimumTrades)
         {
@@ -67,7 +147,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
         }
         else
         {
-            if (statistics.NetProfit <= 0) reasons.Add($"Out of sample the net result is {statistics.NetProfit} {oos.Currency} after costs.");
+            if (statistics.NetProfit <= 0) reasons.Add($"Out of sample the net result is {statistics.NetProfit} {runs[0].Currency} after costs.");
             if (interval.Lower95 <= 0) reasons.Add($"The 95% interval of the expectancy is [{interval.Lower95}R; {interval.Upper95}R]; it includes zero or less.");
             if (benchmark.PValueAverageR >= validation.Significance) reasons.Add($"Random entries do as well in {benchmark.PValueAverageR:P0} of the runs (needs below {validation.Significance:P0}).");
             verdict = reasons.Count == 0 ? ValidationVerdict.Edge : ValidationVerdict.NoEdge;
@@ -76,9 +156,9 @@ public sealed class StrategyValidator(BacktestEngine engine)
 
         return new ValidationReport(
             strategyName, dataset.Manifest.Instrument,
-            settings.Clock.ToUtc(inSample.Bars[0].Time), settings.Clock.ToUtc(outOfSample.Bars[0].Time), settings.Clock.ToUtc(outOfSample.Bars[^1].Time),
-            results.Select(item => new VariantResult(item.Variant.Label, item.Statistics)).ToArray(),
-            selected.Variant.Label, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons);
+            settings.Clock.ToUtc(firstTime), settings.Clock.ToUtc(windows[0].Bars[0].Time), settings.Clock.ToUtc(windows[^1].Bars[^1].Time),
+            variants,
+            selected.Label, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons);
     }
 
     public static (HistoricalBarDataset InSample, HistoricalBarDataset OutOfSample) Split(HistoricalBarDataset dataset, decimal inSampleShare)
@@ -115,16 +195,18 @@ public sealed class StrategyValidator(BacktestEngine engine)
             Math.Round((decimal)atOrBelowZero / iterations, 4));
     }
 
-    private async Task<RandomBenchmark> RandomBenchmarkAsync(HistoricalBarDataset outOfSample, BacktestResult strategy, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
+    private async Task<RandomBenchmark> RandomBenchmarkAsync(IReadOnlyList<HistoricalBarDataset> windows, BacktestStatistics strategy, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
     {
         // Same entry frequency as the strategy: signals per decision bar.
-        var decisionBars = Math.Max(1, (outOfSample.Bars[^1].Time - outOfSample.Bars[0].Time) / settings.DecisionTimeframeSeconds);
-        var probability = Math.Clamp((decimal)Math.Max(1, strategy.Statistics.Signals) / decisionBars, 0.001m, 0.5m);
+        var decisionBars = Math.Max(1, windows.Sum(window => (window.Bars[^1].Time - window.Bars[0].Time) / settings.DecisionTimeframeSeconds));
+        var probability = Math.Clamp((decimal)Math.Max(1, strategy.Signals) / decisionBars, 0.001m, 0.5m);
         var runs = new (decimal Net, decimal AverageR)[validation.RandomRuns];
         await Parallel.ForAsync(0, validation.RandomRuns, cancellationToken, async (run, token) =>
         {
-            var result = await engine.RunAsync(outOfSample, new RandomEntryStrategy(validation.Seed + run + 1, probability), settings, token).ConfigureAwait(false);
-            runs[run] = (result.Statistics.NetProfit, result.Statistics.AverageR);
+            var seed = validation.Seed + run + 1;
+            var results = await RunWindowsAsync(windows, bars => new RandomEntryStrategy(unchecked((seed * 397) ^ (int)(bars[0].Time / 60)), probability), settings, token).ConfigureAwait(false);
+            var combined = Combine(results);
+            runs[run] = (combined.NetProfit, combined.AverageR);
         }).ConfigureAwait(false);
 
         static decimal Median(IEnumerable<decimal> values)
@@ -134,8 +216,8 @@ public sealed class StrategyValidator(BacktestEngine engine)
         }
 
         // One-sided p-values with the +1 correction: share of random runs at least as good as the strategy.
-        var netP = (decimal)(runs.Count(item => item.Net >= strategy.Statistics.NetProfit) + 1) / (validation.RandomRuns + 1);
-        var rP = (decimal)(runs.Count(item => item.AverageR >= strategy.Statistics.AverageR) + 1) / (validation.RandomRuns + 1);
+        var netP = (decimal)(runs.Count(item => item.Net >= strategy.NetProfit) + 1) / (validation.RandomRuns + 1);
+        var rP = (decimal)(runs.Count(item => item.AverageR >= strategy.AverageR) + 1) / (validation.RandomRuns + 1);
         return new RandomBenchmark(validation.RandomRuns, Math.Round(probability, 4), Median(runs.Select(item => item.Net)), Median(runs.Select(item => item.AverageR)), Math.Round(netP, 4), Math.Round(rP, 4));
     }
 }

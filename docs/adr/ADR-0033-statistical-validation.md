@@ -22,6 +22,12 @@ Gate G2 requires a statistically demonstrated edge after costs. Tuning parameter
 - No correction for multiple strategies yet: with about 80 variants tried across strategies and timeframes, a single `Edge` on four months of data must be confirmed on the longer export before it counts. Part 2 adds a rolling walk-forward and a multiple-testing correction.
 - On the first export, no strategy reached `Edge`. The EMA pullback on BTC (15-minute bars) was closest: 80 out-of-sample trades, +0.26R, interval [-0.05R; 0.57R], better than 98.5% of random runs.
 
+## Revision (part 2, long export)
+
+- `confirm` judges one variant frozen in advance on fresh data, with the same criteria and no tuning.
+- A 10% drawdown stop early in a 20-month test ended it after 14 trades. With `--restart monthly`, each calendar month restarts from the same capital with an empty risk history, and trades (and random benchmark runs) are pooled. The risk engine itself is unchanged; this only makes long periods measurable.
+- Result: the EMA pullback candidate, frozen, lost on January 2025 to August 2026 (778 trades, -0.07R, random entries as good in 47% of runs) and is rejected. No strategy shows an edge on BTC over 2025–2026; gold cannot be traded at 300 EUR with 1% risk.
+
 ## Alternatives considered
 
 - Judging on the full period: rejected, it rewards overfitting.

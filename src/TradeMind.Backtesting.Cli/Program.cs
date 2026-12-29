@@ -28,13 +28,22 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        var validate = args.Length > 0 && args[0] == "validate";
+        var command = args.Length > 0 && args[0] is "validate" or "confirm" ? args[0] : null;
+        var validate = command is not null;
         var options = ParseOptions(validate ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
             return Usage();
         try
         {
             var dataset = Mt5DatasetReader.ReadBars(barsPath);
+            // Optional window in broker server time: --from inclusive, --to exclusive (yyyy-MM-dd).
+            var from = options.TryGetValue("from", out var fromText) ? ServerDay(fromText) : long.MinValue;
+            var to = options.TryGetValue("to", out var toText) ? ServerDay(toText) : long.MaxValue;
+            if (from != long.MinValue || to != long.MaxValue)
+            {
+                dataset = dataset with { Bars = dataset.Bars.Where(bar => bar.Time >= from && bar.Time < to).ToArray() };
+                if (dataset.Bars.Count < 2) throw new ArgumentException("The --from/--to window holds fewer than two bars.");
+            }
             var contract = ContractSpecifications.Read(await File.ReadAllTextAsync(specPath).ConfigureAwait(false));
             if (!string.Equals(contract.Instrument, dataset.Manifest.Instrument, StringComparison.OrdinalIgnoreCase))
             {
@@ -47,7 +56,9 @@ public static class Program
             var commission = Number(options, "commission", 0m);
             var minutes = (int)Number(options, "timeframe", 15m);
             var seed = (int)Number(options, "seed", 1m);
-            var strategyFactory = ReferenceStrategies.Create(options.GetValueOrDefault("strategy", "donchian"), seed);
+            var strategyFactory = options.TryGetValue("variant", out var variantLabel) && !validate
+                ? ReferenceStrategies.Variants(options.GetValueOrDefault("strategy", "donchian")).First(item => item.Label == variantLabel).Factory
+                : ReferenceStrategies.Create(options.GetValueOrDefault("strategy", "donchian"), seed);
             var clock = BrokerServerClock.NewYorkPlusSeven;
             var decisionSeconds = minutes * 60;
 
@@ -83,8 +94,19 @@ public static class Program
                     InSampleShare: Number(options, "split", 0.6m),
                     RandomRuns: (int)Number(options, "random-runs", 200m),
                     MinimumTrades: (int)Number(options, "min-trades", 30m));
-                var report = await new StrategyValidator(new BacktestEngine())
-                    .ValidateAsync(dataset, strategyName, variants, settings, validationSettings, CancellationToken.None).ConfigureAwait(false);
+                var validator = new StrategyValidator(new BacktestEngine());
+                ValidationReport report;
+                if (command == "confirm")
+                {
+                    var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("confirm needs --variant with the frozen variant label.");
+                    var variant = variants.FirstOrDefault(item => item.Label == label)
+                        ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    report = await validator.ConfirmAsync(dataset, strategyName, variant, settings, validationSettings, CancellationToken.None, options.GetValueOrDefault("restart") == "monthly").ConfigureAwait(false);
+                }
+                else
+                {
+                    report = await validator.ValidateAsync(dataset, strategyName, variants, settings, validationSettings, CancellationToken.None, options.GetValueOrDefault("restart") == "monthly").ConfigureAwait(false);
+                }
                 PrintValidation(report, contract.AccountCurrency);
                 if (options.TryGetValue("out", out var reportPath))
                 {
@@ -104,6 +126,8 @@ public static class Program
             Console.WriteLine($"  Trades {s.Trades}: win rate {s.WinRate}%, profit factor {(s.ProfitFactor is { } pf ? pf.ToString(CultureInfo.InvariantCulture) : "n/a")}, expectancy {s.ExpectancyPerTrade} per trade ({s.AverageR}R), worst losing streak {s.MaximumConsecutiveLosses}.");
             Console.WriteLine($"  Costs: spread {s.TotalSpreadCost}, commission {s.TotalCommission}, swap {s.TotalSwap}.");
             Console.WriteLine($"  Signals {s.Signals}: {s.RejectedSignals} refused by the risk engine, {s.SignalsSkippedAfterGap} skipped after a data gap.");
+            foreach (var group in result.Rejections.GroupBy(item => item.Code).OrderByDescending(group => group.Count()).Take(5))
+                Console.WriteLine($"    {group.Count(),6} x {group.Key}");
             foreach (var group in result.Rejections.GroupBy(item => item.Code).OrderByDescending(group => group.Count()))
                 Console.WriteLine($"    {group.Key}: {group.Count()} ({group.First().Message})");
             if (options.TryGetValue("out", out var output))
@@ -146,6 +170,9 @@ public static class Program
         foreach (var reason in report.Reasons) Console.WriteLine($"    - {reason}");
     }
 
+    private static long ServerDay(string text) =>
+        new DateTimeOffset(DateTime.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture), TimeSpan.Zero).ToUnixTimeSeconds();
+
     private static decimal Number(Dictionary<string, string> options, string name, decimal fallback) =>
         options.TryGetValue(name, out var text) ? decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture) : fallback;
 
@@ -165,11 +192,14 @@ public static class Program
     {
         Console.Error.WriteLine("""
             Usage:
-              trademind-backtest [validate] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
+              trademind-backtest [validate|confirm] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
                                  [--strategy donchian|opening-range|ema-pullback|random] [--seed 1] [--timeframe 15]
                                  [--capital 300] [--spread <points>] [--commission 0] [--out result.json]
             validate: tunes the strategy's parameter grid on the first 60% (--split), runs the best variant once on the
             rest, and compares it with random entries (--random-runs 200) and a bootstrap interval (--min-trades 30).
+            confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
+            --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
+            --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
             bars, spread = 99th percentile of the bar spreads unless given (use the tick spread when known).
             """);
