@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using TradeMind.MarketHistory.Application;
+using TradeMind.MarketHistory.Application.Quality;
 using TradeMind.MarketHistory.Domain;
 using TradeMind.MarketHistory.Infrastructure;
 
@@ -9,7 +12,8 @@ namespace TradeMind.MarketHistory.Cli;
 /// <summary>
 /// Loads verified MT5 exports into PostgreSQL. The connection string is read from the
 /// TRADEMIND_MARKET_HISTORY_CONNECTION environment variable only, never from a file or an argument.
-/// Exit codes: 0 success, 1 usage or configuration error, 2 dataset rejected, 3 conflict with stored bars.
+/// Exit codes: 0 success, 1 usage or configuration error, 2 dataset rejected, 3 conflict with stored bars,
+/// 4 quality report needs review, 5 quality report failed.
 /// </summary>
 public static class Program
 {
@@ -31,6 +35,8 @@ public static class Program
                     return 0;
                 case "spec" when args.Length is 2 or 3 or 4:
                     return Spec(args[1], args.Length >= 3 ? args[2] : null, args.Length == 4 ? args[3] : null);
+                case "quality" when args.Length >= 2:
+                    return Quality(args.Skip(1).ToArray());
                 case "migrate" when args.Length == 1:
                     await using (var context = CreateContext())
                     {
@@ -121,6 +127,45 @@ public static class Program
         return 0;
     }
 
+    private static readonly JsonSerializerOptions ReportJson = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
+    };
+
+    private static int Quality(string[] manifests)
+    {
+        var analyzer = new DataQualityAnalyzer(BrokerServerClock.NewYorkPlusSeven);
+        var exitCode = 0;
+        foreach (var manifestPath in manifests)
+        {
+            var dataset = Mt5DatasetReader.ReadBars(manifestPath);
+            var profile = TradingSessionProfile.ForInstrument(dataset.Manifest.Instrument);
+            if (profile is null)
+            {
+                Console.Error.WriteLine($"No trading session profile for {dataset.Manifest.Instrument}.");
+                return 1;
+            }
+
+            var report = analyzer.Analyze(dataset, profile);
+            var reportPath = manifestPath.EndsWith(".manifest.json", StringComparison.OrdinalIgnoreCase)
+                ? string.Concat(manifestPath.AsSpan(0, manifestPath.Length - ".manifest.json".Length), ".quality.json")
+                : manifestPath + ".quality.json";
+            File.WriteAllText(reportPath, JsonSerializer.Serialize(report, ReportJson));
+
+            var gapCounts = string.Join(", ", report.Gaps.GroupBy(gap => gap.Kind).OrderBy(group => group.Key).Select(group => $"{group.Key} {group.Count()}"));
+            Console.WriteLine($"{report.Verdict.ToString().ToUpperInvariant()} {report.Instrument} {report.Timeframe}: {report.Bars} bars, {report.FirstBarUtc:yyyy-MM-dd HH:mm} to {report.LastBarUtc:yyyy-MM-dd HH:mm} UTC (clock {report.ServerClock}, agreement {report.ClockAgreement:P0}).");
+            Console.WriteLine($"  Gaps: {(gapCounts.Length == 0 ? "none" : gapCounts)}; {report.MissingBarsInSession} bars missing inside sessions.");
+            Console.WriteLine($"  Spread: median {report.Spread.Median}, p95 {report.Spread.Percentile95}, p99 {report.Spread.Percentile99}, max {report.Spread.Maximum} points.");
+            foreach (var finding in report.Findings) Console.WriteLine($"  [{finding.Code}] {finding.Message}");
+            Console.WriteLine($"  Report: {reportPath}");
+            exitCode = Math.Max(exitCode, report.Verdict switch { DataQualityVerdict.Fail => 5, DataQualityVerdict.Review => 4, _ => 0 });
+        }
+
+        return exitCode;
+    }
+
     private static MarketHistoryDbContext? CreateContext()
     {
         var connectionString = Environment.GetEnvironmentVariable(ConnectionVariable);
@@ -141,6 +186,7 @@ public static class Program
             Usage:
               trademind-market-history check <manifest.json>...      verify exports without a database
               trademind-market-history spec <SYMBOL_spec.json> [commission_per_lot [spread_points | bars.manifest.json]]
+              trademind-market-history quality <manifest.json>...     data quality report (writes <name>.quality.json)
               trademind-market-history migrate                       create or update the tables
               trademind-market-history import <manifest.json>...     load verified exports
             The database connection string is read from TRADEMIND_MARKET_HISTORY_CONNECTION.
