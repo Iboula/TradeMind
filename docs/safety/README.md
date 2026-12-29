@@ -24,8 +24,8 @@ Code: `src/TradeMind.AI.RiskEngine.*` ([README](../../src/TradeMind.AI.RiskEngin
 - **Budget.** The smallest remaining limit wins: percent of equity per trade, amount per trade, daily loss, weekly loss, drawdown, portfolio, account and platform limits. A breached limit gives a zero budget and a refusal.
 - **Costs.** Risk per lot = `((StopDistance / TickSize) + SpreadTicks) * TickValue + CommissionPerQuantity` ([ADR-0026](../adr/ADR-0026-trading-costs-in-risk.md)). Quantities are floored to the lot step.
 - **Insufficient capital.** If the minimum lot would exceed the budget, the trade is refused (`QuantityBelowMinimum`, message "Insufficient capital for this instrument"). The risk is never raised to reach the minimum lot.
-- **Discipline** ([ADR-0027](../adr/ADR-0027-trading-discipline-and-order-kill-switch.md)). `PositionAlreadyOpen` (no averaging down, no pyramiding), `ConsecutiveLossLimitReached` (pause until the next trading day), and after a loss the budget is capped at the risk of the losing trade. `TradingHistoryRequired` when the profile enables these rules and the caller gives no history.
-- **Small-account profile.** `RiskProfile.FromCapital(id, 300 EUR)` gives 3 EUR per trade, 9 EUR per day, 30 EUR drawdown, costs required, one position per instrument, a pause after 3 losses, and no risk increase after a loss.
+- **Discipline** ([ADR-0027](../adr/ADR-0027-trading-discipline-and-order-kill-switch.md)). `PositionAlreadyOpen` (no averaging down, no pyramiding), `ConsecutiveLossLimitReached` (pause until the next trading day), and after a loss the quantity is capped at the quantity of the losing trade (the 1% budget still bounds the amount; revised 29 December 2026). `TradingHistoryRequired` when the profile enables these rules and the caller gives no history.
+- **Small-account profile.** `RiskProfile.FromCapital(id, 300 EUR)` gives 3 EUR per trade, 9 EUR per day, 30 EUR drawdown, costs required, one position per instrument, a pause after 3 losses, and no quantity increase after a loss.
 
 ## 3. Stored risk approval
 

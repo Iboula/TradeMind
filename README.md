@@ -11,7 +11,7 @@ These rules are enforced in code and covered by tests. No configuration, agent o
 - **The AI never sends orders.** Agents propose; a deterministic risk engine decides; only the broker module talks to the broker, and only with a stored, single-use risk approval.
 - **Every order has a stop loss**, checked from the API down to the MT5 Expert Advisor ([ADR-0023](docs/adr/ADR-0023-mandatory-stop-loss.md)).
 - **An order can never exceed what the risk engine approved**: quantity, stop, side and instrument are re-checked against the stored approval ([ADR-0024](docs/adr/ADR-0024-order-matches-risk-approval.md)).
-- **No martingale.** One position per instrument, a pause after a losing streak, and after a loss the next trade cannot risk more ([ADR-0027](docs/adr/ADR-0027-trading-discipline-and-order-kill-switch.md)).
+- **No martingale.** One position per instrument, a pause after a losing streak, and after a loss the next trade cannot use a larger quantity ([ADR-0027](docs/adr/ADR-0027-trading-discipline-and-order-kill-switch.md)).
 - **Risk is never raised to reach a broker's minimum volume.** If the capital cannot afford the minimum lot, including spread and commission, the trade is refused ([ADR-0026](docs/adr/ADR-0026-trading-costs-in-risk.md)).
 - **The kill switch stops every new order**, demo and live; an emergency stop needs an audited reactivation.
 - **Secrets never live in the code**: API keys and tokens come from environment variables or a secret store.
@@ -27,7 +27,7 @@ The reference account is 300 EUR on a VT Markets MT5 demo account in EUR (decide
 | Gate | Scope | Status |
 | --- | --- | --- |
 | G1 | Repository stabilised, risk engine hardened, execution chain secured (epics E1 to E3) | Done (specs 001 to 006) |
-| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Spec 007 part 1 done (read-only MT5 export, [python/mt5-data](python/mt5-data/README.md)); part 2 done (verified load into PostgreSQL, [ADR-0030](docs/adr/ADR-0030-market-history-store.md)); spec 008 data quality report ([ADR-0031](docs/adr/ADR-0031-market-data-quality.md)) in review |
+| G2 | Market data from MT5 (Python), data quality, backtests with real costs, walk-forward and statistical validation (E4 to E7) | Spec 007 part 1 done (read-only MT5 export, [python/mt5-data](python/mt5-data/README.md)); part 2 done (verified load into PostgreSQL, [ADR-0030](docs/adr/ADR-0030-market-history-store.md)); spec 008 data quality done ([ADR-0031](docs/adr/ADR-0031-market-data-quality.md)); spec 009 backtest engine ([ADR-0032](docs/adr/ADR-0032-backtest-engine.md)) in review |
 | G3 | Advisory AI agents (OpenAI and Claude through Microsoft Agent Framework), Blazor dashboard, real-time paper trading (E8 to E10) | Not started |
 | G4 | Compare simulated and observed results on the demo account, then decide on live trading (E11) | Not started |
 

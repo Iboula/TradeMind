@@ -351,7 +351,10 @@ public sealed record RiskProfile
     /// <summary>Losses in a row (current trading day) after which no new trade is sized.</summary>
     public int? MaximumConsecutiveLosses { get; }
 
-    /// <summary>After a losing trade, the next trade may not risk more than that trade did (anti-martingale).</summary>
+    /// <summary>
+    /// After a losing trade, the next trade may not use a larger quantity than that trade did (anti-martingale).
+    /// The per-trade risk budget still bounds the amount at risk (decision of 29 December 2026).
+    /// </summary>
     public bool ForbidRiskIncreaseAfterLoss { get; }
 
     /// <summary>True when a discipline rule needs <see cref="TradingHistoryContext"/>.</summary>
@@ -369,7 +372,7 @@ public sealed record TradingHistoryContext
         int openPositionsOnInstrument,
         int consecutiveLossesToday,
         bool lastClosedTradeWasLoss = false,
-        Money? lastClosedTradeRisk = null)
+        decimal? lastClosedTradeQuantity = null)
     {
         ArgumentNullException.ThrowIfNull(instrument);
         if (openPositionsOnInstrument < 0 || consecutiveLossesToday < 0)
@@ -377,16 +380,16 @@ public sealed record TradingHistoryContext
             throw new ArgumentOutOfRangeException(nameof(openPositionsOnInstrument), "Trade counts cannot be negative.");
         }
 
-        if (lastClosedTradeRisk is { } risk)
+        if (lastClosedTradeQuantity is <= 0)
         {
-            risk.RequireNonNegative(nameof(lastClosedTradeRisk));
+            throw new ArgumentOutOfRangeException(nameof(lastClosedTradeQuantity), "The last trade quantity must be positive.");
         }
 
         Instrument = instrument;
         OpenPositionsOnInstrument = openPositionsOnInstrument;
         ConsecutiveLossesToday = consecutiveLossesToday;
         LastClosedTradeWasLoss = lastClosedTradeWasLoss;
-        LastClosedTradeRisk = lastClosedTradeRisk;
+        LastClosedTradeQuantity = lastClosedTradeQuantity;
     }
 
     public Instrument Instrument { get; }
@@ -394,8 +397,8 @@ public sealed record TradingHistoryContext
     public int ConsecutiveLossesToday { get; }
     public bool LastClosedTradeWasLoss { get; }
 
-    /// <summary>Risk taken at entry by the last closed trade, in the account currency.</summary>
-    public Money? LastClosedTradeRisk { get; }
+    /// <summary>Quantity (lots) of the last closed trade.</summary>
+    public decimal? LastClosedTradeQuantity { get; }
 }
 
 public sealed record AccountRiskContext

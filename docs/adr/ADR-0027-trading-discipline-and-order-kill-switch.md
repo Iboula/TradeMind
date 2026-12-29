@@ -24,3 +24,7 @@ An operator emergency stop now blocks demo and live orders until an audited reac
 
 - Checking the kill switch only in the live safety gate: demo is where the system runs until gate G4, and a stop that ignores demo trains the wrong habit.
 - Rejecting every trade after a loss until a manual reset: too strict for a strategy with a normal loss rate; the per-trade cap plus the streak pause cover martingale without stopping all trading.
+
+## Revision (29 December 2026)
+
+The first backtests (spec 009) showed that capping the next trade's risk amount at the last losing trade's risk blocked about half of the BTCUSD signals until the next win, because the risk at the minimum lot moves with volatility. The operator chose to cap the quantity instead: after a loss the next trade may not use more lots than the losing trade (`anti-martingale.last-losing-trade-quantity`), while the per-trade budget (1%) still bounds the amount at risk. `TradingHistoryContext` now carries `LastClosedTradeQuantity` instead of `LastClosedTradeRisk`.

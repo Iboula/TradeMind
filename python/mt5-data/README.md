@@ -78,6 +78,14 @@ dotnet run --project src/TradeMind.MarketHistory.Cli -- quality data/mt5/XAUUSD_
 
 The report converts server time to UTC (`new-york+7`: New York time plus 7 hours), classifies every gap (daily break, weekend, closure, unexpected), lists price anomalies and spread statistics, and gives a verdict: `pass` (exit 0), `review` (exit 4) or `fail` (exit 5). It is written next to the manifest as `<name>.quality.json` and never changes the data. See ADR-0031.
 
+## Backtest
+
+```powershell
+dotnet run --project src/TradeMind.Backtesting.Cli -- --bars data/mt5/XAUUSD_M1_20260901_20261229.manifest.json --spec data/mt5/XAUUSD_spec.json --strategy donchian --spread 33 --out xau-donchian.json
+```
+
+Defaults: 300 in the account currency, 1% risk per trade through the risk engine, decisions on 15-minute bars. The run is refused (exit 6) if the strategy changes past decisions when future bars change. See ADR-0032.
+
 ## Tests
 
 ```powershell
