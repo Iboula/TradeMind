@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using TradeMind.AI.RiskEngine.Domain;
 using TradeMind.Backtesting.Application;
+using TradeMind.Backtesting.Application.ExternalData;
 using TradeMind.Backtesting.Application.Strategies;
 using TradeMind.Backtesting.Application.Validation;
 using TradeMind.Backtesting.Domain;
@@ -28,7 +29,7 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" ? args[0] : null;
+        var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" ? args[0] : null;
         var validate = command is not null;
         var options = ParseOptions(validate ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
@@ -64,14 +65,17 @@ public static class Program
             var commission = Number(options, "commission", 0m);
             var minutes = (int)Number(options, "timeframe", 15m);
             var seed = (int)Number(options, "seed", 1m);
-            var strategyFactory = options.TryGetValue("variant", out var variantLabel) && !validate
-                ? ReferenceStrategies.Variants(options.GetValueOrDefault("strategy", "donchian")).First(item => item.Label == variantLabel).Factory
-                : ReferenceStrategies.Create(options.GetValueOrDefault("strategy", "donchian"), seed);
             var clock = BrokerServerClock.NewYorkPlusSeven;
             var decisionSeconds = minutes * 60;
+            var plainName = options.GetValueOrDefault("strategy", "donchian");
+            var strategyFactory = validate
+                ? null
+                : options.TryGetValue("variant", out var variantLabel)
+                    ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock)).First(item => item.Label == variantLabel).Factory
+                    : ReferenceStrategies.Create(plainName, seed);
 
             var cut = dataset.Bars[dataset.Bars.Count / 2].Time;
-            var lookahead = LookaheadCheck.FindLookahead(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, cut);
+            var lookahead = strategyFactory is null ? [] : LookaheadCheck.FindLookahead(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, cut);
             if (lookahead.Count > 0)
             {
                 Console.Error.WriteLine($"REFUSED: the strategy changes its past decisions when future bars change ({lookahead.Count} differences). First: {lookahead[0]}");
@@ -87,7 +91,7 @@ public static class Program
             if (validate)
             {
                 var strategyName = options.GetValueOrDefault("strategy", "donchian");
-                var variants = ReferenceStrategies.Variants(strategyName);
+                var variants = ReferenceStrategies.Variants(strategyName, LoadExternalData(options, clock));
                 foreach (var variant in variants)
                 {
                     var leak = LookaheadCheck.FindLookahead(variant.Factory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, cut);
@@ -102,6 +106,25 @@ public static class Program
                     InSampleShare: Number(options, "split", 0.6m),
                     RandomRuns: (int)Number(options, "random-runs", 200m),
                     MinimumTrades: (int)Number(options, "min-trades", 30m));
+                if (command == "robustness")
+                {
+                    var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("robustness needs --variant with the frozen variant label.");
+                    var variant = variants.FirstOrDefault(item => item.Label == label)
+                        ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    var doubled = settings with
+                    {
+                        Instrument = contract.ToRiskSpecification(commission * 2, spread * 2),
+                        Costs = settings.Costs with { SpreadPoints = spread * 2, RoundTripCommissionPerLot = commission * 2 }
+                    };
+                    var robustness = await new RobustnessCheck(new BacktestEngine()).RunAsync(dataset, strategyName, variant, settings, doubled, CancellationToken.None).ConfigureAwait(false);
+                    Console.WriteLine($"{strategyName} ({label}) on {robustness.Instrument}, {robustness.FromUtc:yyyy-MM-dd} to {robustness.ToUtc:yyyy-MM-dd} UTC, monthly restarts:");
+                    foreach (var item in robustness.Cases)
+                        Console.WriteLine($"  {(item.Passed ? "ok  " : "FAIL")} {item.Name,-30} {item.Statistics.Trades,5} trades {item.Statistics.AverageR,8}R {item.Statistics.NetProfit,10} {contract.AccountCurrency}");
+                    Console.WriteLine($"  ROBUSTNESS: {(robustness.Passed ? "PASSED" : "FAILED")}");
+                    if (options.TryGetValue("out", out var robustnessPath)) await File.WriteAllTextAsync(robustnessPath, JsonSerializer.Serialize(robustness, Json)).ConfigureAwait(false);
+                    return robustness.Passed ? 0 : 7;
+                }
+
                 var validator = new StrategyValidator(new BacktestEngine());
                 ValidationReport report;
                 if (command == "holdout")
@@ -110,6 +133,10 @@ public static class Program
                     var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("holdout needs --variant with the frozen variant label.");
                     var variant = variants.FirstOrDefault(item => item.Label == label)
                         ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
+                    var robustnessFile = options.GetValueOrDefault("robustness-report") ?? throw new ArgumentException("holdout needs --robustness-report: the variant must first pass the robustness command on the research period.");
+                    var passed = JsonSerializer.Deserialize<RobustnessReport>(await File.ReadAllTextAsync(robustnessFile).ConfigureAwait(false), Json);
+                    if (passed is null || !passed.Passed || passed.Strategy != strategyName || passed.Variant != label || passed.Instrument != dataset.Manifest.Instrument)
+                        throw new InvalidOperationException("The robustness report is missing, failed, or is for another strategy, variant or instrument.");
                     var (trial, significance) = HoldoutLedger.Next(HoldoutLedger.Read(ledgerPath), dataset.Manifest.Instrument, strategyName, label);
                     validationSettings = validationSettings with { Significance = significance, Trials = trial, RandomRuns = HoldoutLedger.RandomRunsFor(significance) };
                     report = await validator.ConfirmAsync(dataset, strategyName, variant, settings, validationSettings, CancellationToken.None, monthlyRestart: true).ConfigureAwait(false);
@@ -144,7 +171,7 @@ public static class Program
                 return report.Verdict switch { ValidationVerdict.Edge => 0, ValidationVerdict.NoEdge => 7, _ => 8 };
             }
 
-            var result = await new BacktestEngine().RunAsync(dataset, strategyFactory(dataset.Bars), settings, CancellationToken.None).ConfigureAwait(false);
+            var result = await new BacktestEngine().RunAsync(dataset, strategyFactory!(dataset.Bars), settings, CancellationToken.None).ConfigureAwait(false);
 
             var s = result.Statistics;
             Console.WriteLine($"{result.Strategy} on {result.Instrument}, {result.DecisionTimeframe} decisions, {result.FromUtc:yyyy-MM-dd} to {result.ToUtc:yyyy-MM-dd} UTC");
@@ -199,6 +226,42 @@ public static class Program
         foreach (var reason in report.Reasons) Console.WriteLine($"    - {reason}");
     }
 
+    /// <summary>
+    /// External data (spec 012): --binance &lt;dir&gt; with fundingRate zips in fr/ and metrics zips in m/
+    /// (from data.binance.vision, not committed), and --events &lt;macro calendar csv&gt;.
+    /// </summary>
+    private static ExternalMarketData LoadExternalData(Dictionary<string, string> options, BrokerServerClock clock)
+    {
+        TimedSeries? funding = null, openInterest = null, ratio = null;
+        if (options.TryGetValue("binance", out var directory))
+        {
+            funding = new TimedSeries(ZipLines(Path.Combine(directory, "fr")).SelectMany(lines => ExternalDataReaders.FundingRates(lines, clock)).ToArray());
+            var metrics = ZipLines(Path.Combine(directory, "m")).SelectMany(lines => ExternalDataReaders.Metrics(lines, clock)).ToArray();
+            openInterest = new TimedSeries(metrics.Select(item => item.OpenInterest));
+            ratio = new TimedSeries(metrics.Select(item => item.RetailRatio));
+            Console.WriteLine($"  External data: {funding.Count} funding settlements, {openInterest.Count} open-interest snapshots.");
+        }
+
+        IReadOnlyList<MacroEvent>? events = options.TryGetValue("events", out var eventsPath)
+            ? ExternalDataReaders.MacroEvents(File.ReadLines(eventsPath), clock)
+            : null;
+        return new ExternalMarketData(funding, openInterest, ratio, events);
+    }
+
+    private static IEnumerable<string[]> ZipLines(string directory)
+    {
+        if (!Directory.Exists(directory)) yield break;
+        foreach (var path in Directory.EnumerateFiles(directory, "*.zip").Order(StringComparer.Ordinal))
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+            foreach (var entry in archive.Entries)
+            {
+                using var reader = new StreamReader(entry.Open());
+                yield return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+        }
+    }
+
     /// <summary>Start of the reserved final period, in server time (spec 011, research protocol proposed on 2026-12-29).</summary>
     private const string DefaultHoldoutFrom = "2026-09-01";
 
@@ -232,8 +295,9 @@ public static class Program
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
             --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
+            robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
             holdout: one frozen --variant on the reserved period (from --holdout-from, default 2026-09-01), recorded in
-            --ledger; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
+            --ledger after a passed --robustness-report; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
             bars, spread = 99th percentile of the bar spreads unless given (use the tick spread when known).

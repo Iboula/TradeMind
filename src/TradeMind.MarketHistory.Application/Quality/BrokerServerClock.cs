@@ -58,6 +58,9 @@ public sealed class BrokerServerClock
     public DateTimeOffset ToUtc(long serverEpochSeconds) =>
         DateTimeOffset.FromUnixTimeSeconds(serverEpochSeconds).Subtract(OffsetAt(serverEpochSeconds));
 
+    /// <summary>Server time (epoch seconds) of a real UTC instant.</summary>
+    public long FromUtc(DateTimeOffset utc) => utc.ToUnixTimeSeconds() + (long)(zone.GetUtcOffset(utc) + shift).TotalSeconds;
+
     private static TimeZoneInfo FindNewYork()
     {
         try

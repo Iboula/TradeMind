@@ -1,0 +1,74 @@
+using TradeMind.Backtesting.Application;
+using TradeMind.Backtesting.Application.ExternalData;
+using TradeMind.Backtesting.Application.Strategies;
+using TradeMind.Backtesting.Domain;
+using TradeMind.MarketHistory.Application.Quality;
+using TradeMind.MarketHistory.Domain;
+using static TradeMind.Backtesting.Tests.BacktestTestData;
+
+namespace TradeMind.Backtesting.Tests;
+
+public sealed class ExternalDataTests
+{
+    [Fact]
+    public void ASeriesOnlyGivesWhatWasKnownAtTheDecisionTime()
+    {
+        var series = new TimedSeries([new TimedValue(300, 3m), new TimedValue(100, 1m), new TimedValue(200, 2m)]);
+
+        Assert.Null(series.AsOf(99));
+        Assert.Equal(1m, series.AsOf(100)!.Value.Value);
+        Assert.Equal(2m, series.AsOf(299)!.Value.Value);
+        Assert.Equal([1m, 2m], series.LastValues(250, 5));
+    }
+
+    [Fact]
+    public void ReadersConvertUtcToServerTimeAndDelayMetrics()
+    {
+        var clock = BrokerServerClock.NewYorkPlusSeven;
+        // 2025-01-02 00:00 UTC is 02:00 server time in winter (UTC+2).
+        var funding = ExternalDataReaders.FundingRates(["calc_time,funding_interval_hours,last_funding_rate", "1735776000000,8,0.00010000"], clock).Single();
+        var metrics = ExternalDataReaders.Metrics(["create_time,symbol,a,b,c,d,e,f", "2025-01-02 00:00:00,BTCUSDT,92561.83,1,1,1,1.64,1"], clock).Single();
+        var macro = ExternalDataReaders.MacroEvents(["release_utc,event,local", "2025-07-15T12:30:00Z,US CPI,2025-07-15 08:30 America/New_York"], clock).Single();
+
+        Assert.Equal(1735776000L + 7200, funding.AvailableAt);
+        Assert.Equal(0.0001m, funding.Value);
+        Assert.Equal(1735776000L + 7200 + ExternalDataReaders.MetricsDelaySeconds, metrics.OpenInterest.AvailableAt);
+        Assert.Equal(1.64m, metrics.RetailRatio.Value);
+        // 08:30 New York in July is 15:30 server time (UTC+3).
+        Assert.Equal(new DateTimeOffset(2025, 7, 15, 15, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds(), macro.ServerTime);
+        Assert.Equal("US CPI", macro.Name);
+    }
+
+    [Fact]
+    public async Task ATimeExitClosesAtTheOpenOfTheFirstMinuteAfterTheHoldingTime()
+    {
+        var bars = Flat(30);
+        var signal = new StrategySignal(TradeSide.Long, 100, 200, "timed", MaxHoldingSeconds: 5 * 60);
+
+        var result = await RunAsync(bars, new ScriptedStrategy((3, signal)));
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(ExitReason.Time, trade.ExitReason);
+        Assert.Equal(bars[3].Time + 300, trade.ExitTime);
+        Assert.Equal(100000, trade.ExitPrice);
+    }
+
+    [Fact]
+    public void TheMacroStrategyActsOnlyOnTheBarThatOpensAtTheRelease()
+    {
+        var bars = Flat(40);
+        bars[30] = bars[30] with { High = 100300, Close = 100250 };
+        var release = new MacroEvent(bars[30].Time, "US CPI");
+        var strategy = new MacroReactionStrategy([release], follow: false, stopAtr: 1m, targetR: 2m, onlyEvent: "US CPI");
+        var context = new StrategyContext(0.01m, 60, false);
+
+        var before = strategy.OnBarClose(bars[..30], context);
+        var at = strategy.OnBarClose(bars[..31], context);
+        var after = strategy.OnBarClose(bars[..32], context);
+
+        Assert.Null(before);
+        Assert.Equal(TradeSide.Short, at!.Side); // fade the up reaction
+        Assert.Null(after);
+        Assert.Null(new MacroReactionStrategy([release with { Name = "FOMC statement" }], onlyEvent: "US CPI").OnBarClose(bars[..31], context));
+    }
+}
