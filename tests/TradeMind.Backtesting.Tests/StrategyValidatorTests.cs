@@ -69,6 +69,25 @@ public sealed class StrategyValidatorTests
         Assert.Contains(report.Reasons, reason => reason.Contains("net result", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task AMonthlyRestartRefillsTheAccountEachMonthAndPoolsTheTrades()
+    {
+        // 40 days of falling prices: "always long" loses every trade. Without restarts the drawdown limit
+        // ends the test early; with monthly restarts the second month trades again from full capital.
+        var bars = Trend(40 * 1440, turnAt: 0);
+        var variant = new StrategyVariant("always long", _ => new AlwaysStrategy(TradeSide.Long));
+        var validator = new StrategyValidator(new BacktestEngine());
+
+        var single = await validator.ConfirmAsync(Dataset(bars), "always", variant, Settings(), Fast, CancellationToken.None);
+        var monthly = await validator.ConfirmAsync(Dataset(bars), "always", variant, Settings(), Fast, CancellationToken.None, monthlyRestart: true);
+
+        Assert.Equal(2, StrategyValidator.Months(Dataset(bars)).Count);
+        Assert.True(monthly.OutOfSample.Trades > single.OutOfSample.Trades);
+        Assert.Equal(monthly.OutOfSample.Trades, monthly.OutOfSample.Losses);
+        Assert.Empty(monthly.Variants);
+        Assert.Equal(single.InSampleFromUtc, single.OutOfSampleFromUtc);
+    }
+
     private static List<HistoricalBar> Trend(int count, int turnAt)
     {
         var bars = new List<HistoricalBar>(count);
