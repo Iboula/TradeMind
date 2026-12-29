@@ -91,6 +91,7 @@ public static class ReferenceStrategies
         "rsi2-pullback" => _ => new RsiPullbackStrategy(),
         "time-of-day" => _ => new TimeOfDayMomentumStrategy(16),
         "rsi2-calm" => _ => new CalmRsiPullbackStrategy(),
+        "ict-liquidity" => _ => new IctLiquiditySweepStrategy(),
         _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian, opening-range, ema-pullback, squeeze-breakout, rsi2-pullback, time-of-day, rsi2-calm or random.", nameof(name))
     };
 
@@ -183,6 +184,11 @@ public static class ReferenceStrategies
                 from lookback in new[] { 4, 16 }
                 from target in new[] { 1m, 2m }
                 select V($"entry={hour:00}h, lookback={lookback} bars, target={target}R", k => _ => new TimeOfDayMomentumStrategy(hour, I(lookback, k), 14, 1m * k, target * k))],
+        "ict-liquidity" =>
+            [.. from displacement in new[] { 1m, 1.5m }
+                from expiry in new[] { 8, 16 }
+                from target in new decimal?[] { null, 2m }
+                select V($"injection>={displacement}xATR, expiry={expiry} bars, target={(target is { } r ? $"{r}R" : "opposite liquidity")}", k => _ => new IctLiquiditySweepStrategy(displacement * k, I(expiry, k), target is { } t ? t * k : null))],
         "rsi2-calm" =>
             [.. from ratio in new[] { 0.8m, 1m }
                 from threshold in new[] { 5m, 10m }
