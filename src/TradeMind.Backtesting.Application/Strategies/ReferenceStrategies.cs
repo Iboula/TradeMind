@@ -91,6 +91,7 @@ public static class ReferenceStrategies
         "rsi2-pullback" => _ => new RsiPullbackStrategy(),
         "time-of-day" => _ => new TimeOfDayMomentumStrategy(16),
         "rsi2-calm" => _ => new CalmRsiPullbackStrategy(),
+        "ict-liquidity" => _ => new IctLiquiditySweepStrategy(),
         _ => throw new ArgumentException($"Unknown strategy '{name}'. Use donchian, opening-range, ema-pullback, squeeze-breakout, rsi2-pullback, time-of-day, rsi2-calm or random.", nameof(name))
     };
 
@@ -102,7 +103,7 @@ public static class ReferenceStrategies
     private static int Quarter(int minutes, decimal factor) => Math.Max(15, (int)Math.Round(minutes * factor / 15m, MidpointRounding.AwayFromZero) * 15);
 
     /// <summary>Names of the families that need external data (spec 012).</summary>
-    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum", "session-momentum", "kronos" };
+    public static IReadOnlySet<string> DataFamilies { get; } = new HashSet<string>(StringComparer.Ordinal) { "funding-contrarian", "oi-flush", "retail-crowding", "macro-reaction", "intraday-momentum", "session-momentum", "kronos", "smt-divergence" };
 
     /// <summary>Parameter grids of the families that read external data (spec 012).</summary>
     public static IReadOnlyList<StrategyVariant> Variants(string name, ExternalMarketData data)
@@ -135,6 +136,11 @@ public static class ReferenceStrategies
                     from hold in new[] { 30, 60 }
                     from stop in new[] { 1m, 2m }
                     select V($"first={first} min, hold={hold} min, stop={stop}xATR", k => _ => new IntradayMomentumStrategy(TradeMind.MarketHistory.Application.Quality.BrokerServerClock.NewYorkPlusSeven, Quarter(first, k), Quarter(hold, k), stop * k))],
+            "smt-divergence" =>
+                [.. from lookback in new[] { 20, 40 }
+                    from window in new[] { 2, 4 }
+                    from target in new[] { 1.5m, 2m, 3m }
+                    select V($"lookback={lookback}, window={window}, target={target}R", k => _ => new SmtDivergenceStrategy(Need(data.ReferenceBars, "the bars of the correlated market (--reference)"), false, I(lookback, k), I(window, k), target * k))],
             "session-momentum" =>
                 [.. from first in new[] { 30, 60 }
                     from hold in new[] { 30, 60 }
@@ -178,6 +184,11 @@ public static class ReferenceStrategies
                 from lookback in new[] { 4, 16 }
                 from target in new[] { 1m, 2m }
                 select V($"entry={hour:00}h, lookback={lookback} bars, target={target}R", k => _ => new TimeOfDayMomentumStrategy(hour, I(lookback, k), 14, 1m * k, target * k))],
+        "ict-liquidity" =>
+            [.. from displacement in new[] { 1m, 1.5m }
+                from expiry in new[] { 8, 16 }
+                from target in new decimal?[] { null, 2m }
+                select V($"injection>={displacement}xATR, expiry={expiry} bars, target={(target is { } r ? $"{r}R" : "opposite liquidity")}", k => _ => new IctLiquiditySweepStrategy(displacement * k, I(expiry, k), target is { } t ? t * k : null))],
         "rsi2-calm" =>
             [.. from ratio in new[] { 0.8m, 1m }
                 from threshold in new[] { 5m, 10m }

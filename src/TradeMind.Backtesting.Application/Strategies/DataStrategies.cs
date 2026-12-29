@@ -235,3 +235,248 @@ public sealed class KronosForecastStrategy(TimedSeries forecasts, decimal thresh
         return DataStrategy.Signal(history, expectedPoints > 0 ? TradeSide.Long : TradeSide.Short, stopAtr, targetR, $"Kronos predicts {forecast.Value.Value:P2} in one hour", holdSeconds);
     }
 }
+
+/// <summary>
+/// SMT divergence (ICT), simple version (spec 017). Two correlated markets: the traded one takes out the
+/// extreme of the previous <c>lookback</c> decision bars within the last <c>window</c> bars, the reference market
+/// does not. When the traded market then closes back inside that range and below (above) the previous bar's low
+/// (high), the sweep has failed: trade against it, stop behind the sweep extreme, target in R.
+/// Only completed bars of both markets are read; the reference bars are aggregated to the same decision bars
+/// and a decision bar without reference data gives no signal.
+/// </summary>
+public sealed class SmtDivergenceStrategy(IReadOnlyList<HistoricalBar> referenceMinuteBars, bool inverse = false, int lookback = 20, int window = 3, decimal targetR = 2m, decimal bufferAtr = 0.1m) : IBarStrategy
+{
+    private Dictionary<long, (long High, long Low)>? reference;
+
+    public string Name => $"smt-divergence(lookback={lookback}, window={window}, target={targetR}R{(inverse ? ", inverse correlation" : "")})";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        if (context.PositionOpen || history.Count < lookback + window + 15) return null;
+        reference ??= Aggregate(referenceMinuteBars, context.DecisionTimeframeSeconds);
+        var count = history.Count;
+        var current = history[^1];
+
+        // Prior range: the lookback bars before the window. The window ends with the current bar.
+        long priorHigh = long.MinValue, priorLow = long.MaxValue, refPriorHigh = long.MinValue, refPriorLow = long.MaxValue;
+        for (var index = count - window - lookback; index < count - window; index++)
+        {
+            if (!reference.TryGetValue(history[index].Time, out var r)) return null;
+            priorHigh = Math.Max(priorHigh, history[index].High);
+            priorLow = Math.Min(priorLow, history[index].Low);
+            refPriorHigh = Math.Max(refPriorHigh, r.High);
+            refPriorLow = Math.Min(refPriorLow, r.Low);
+        }
+
+        long sweepHigh = long.MinValue, sweepLow = long.MaxValue, refHigh = long.MinValue, refLow = long.MaxValue;
+        for (var index = count - window; index < count; index++)
+        {
+            if (!reference.TryGetValue(history[index].Time, out var r)) return null;
+            sweepHigh = Math.Max(sweepHigh, history[index].High);
+            sweepLow = Math.Min(sweepLow, history[index].Low);
+            refHigh = Math.Max(refHigh, r.High);
+            refLow = Math.Min(refLow, r.Low);
+        }
+
+        // With an inverse correlation, a new high of the traded market pairs with a new low of the reference.
+        var refMadeHigh = inverse ? refLow < refPriorLow : refHigh > refPriorHigh;
+        var refMadeLow = inverse ? refHigh > refPriorHigh : refLow < refPriorLow;
+        var atr = Indicators.AverageTrueRange(history, 14);
+        if (atr is not > 0) return null;
+        var buffer = (long)Math.Ceiling(atr.Value * bufferAtr);
+        var previous = history[^2];
+
+        if (sweepHigh > priorHigh && !refMadeHigh && current.Close < priorHigh && current.Close < previous.Low)
+        {
+            var stop = sweepHigh - current.Close + buffer;
+            return stop > 0 ? new StrategySignal(TradeSide.Short, stop, (long)Math.Ceiling(stop * targetR), "bearish SMT: high swept without the reference, then rejected") : null;
+        }
+
+        if (sweepLow < priorLow && !refMadeLow && current.Close > priorLow && current.Close > previous.High)
+        {
+            var stop = current.Close - sweepLow + buffer;
+            return stop > 0 ? new StrategySignal(TradeSide.Long, stop, (long)Math.Ceiling(stop * targetR), "bullish SMT: low swept without the reference, then rejected") : null;
+        }
+
+        return null;
+    }
+
+    private static Dictionary<long, (long High, long Low)> Aggregate(IReadOnlyList<HistoricalBar> bars, int seconds)
+    {
+        var result = new Dictionary<long, (long High, long Low)>();
+        foreach (var bar in bars)
+        {
+            var start = bar.Time - (bar.Time % seconds);
+            result[start] = result.TryGetValue(start, out var range) ? (Math.Max(range.High, bar.High), Math.Min(range.Low, bar.Low)) : (bar.High, bar.Low);
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
+/// ICT liquidity setup as described by Ibrahima (spec 018), with fixed rules:
+/// 1. trend: close below (above) the average close of the last <c>trendHours</c> hours (the higher timeframe) for a sell (buy);
+/// 2. liquidity sweep: the first move of the day above the previous server day's high or the Asian range high
+///    (20:00 to 00:00 New York = 03:00 to 07:00 server), or below the matching low;
+/// 3. "bank injection": within <c>expiryBars</c>, a strong bar against the sweep (body at least
+///    <c>displacementAtr</c> x ATR) closes beyond the structure of the 6 bars before the sweep;
+/// 4. entry when price comes back into the 61.8 % to 78.6 % Fibonacci zone of the leg, which must overlap the
+///    order block (last opposite bar before the injection), within <c>expiryBars</c>;
+/// 5. stop behind the sweep extreme plus 0.1 ATR; target at the opposite liquidity (previous day's or Asian
+///    opposite extreme, at least 1R) or at a fixed R.
+/// Server days start at 17:00 New York (server = New York + 7 h). Only completed bars are read.
+/// </summary>
+public sealed class IctLiquiditySweepStrategy(decimal displacementAtr = 1m, int expiryBars = 16, decimal? fixedTargetR = null, int trendHours = 50) : IBarStrategy
+{
+    private const long Day = 86400;
+    private const int StructureBars = 6;
+    private readonly Side sell = new(true), buy = new(false);
+
+    public string Name => $"ict-liquidity(injection>={displacementAtr}xATR, expiry {expiryBars} bars, target={(fixedTargetR is { } r ? $"{r}R" : "opposite liquidity")})";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        var trendBars = trendHours * 3600 / context.DecisionTimeframeSeconds;
+        if (history.Count < Math.Max(trendBars, 120))
+            return null;
+        if (context.PositionOpen)
+        {
+            sell.Reset();
+            buy.Reset();
+            return null;
+        }
+
+        var atr = Indicators.AverageTrueRange(history, 14);
+        if (atr is not > 0) return null;
+        decimal sum = 0;
+        for (var index = history.Count - trendBars; index < history.Count; index++) sum += history[index].Close;
+        var average = sum / trendBars;
+        var levels = Levels(history, context.DecisionTimeframeSeconds);
+        return sell.Step(history, levels, average, atr.Value, displacementAtr, expiryBars, fixedTargetR)
+            ?? buy.Step(history, levels, average, atr.Value, displacementAtr, expiryBars, fixedTargetR);
+    }
+
+    private sealed record DayLevels(long Today, long? PreviousHigh, long? PreviousLow, long? AsianHigh, long? AsianLow, long TodayHighBefore, long TodayLowBefore, long AfterAsiaHighBefore, long AfterAsiaLowBefore);
+
+    /// <summary>Levels known at the close of the last bar; today's extremes exclude the last bar.</summary>
+    private static DayLevels Levels(IReadOnlyList<HistoricalBar> history, int step)
+    {
+        var last = history[^1];
+        var today = last.Time / Day;
+        long? previousHigh = null, previousLow = null, asianHigh = null, asianLow = null;
+        long todayHigh = long.MinValue, todayLow = long.MaxValue, afterAsiaHigh = long.MinValue, afterAsiaLow = long.MaxValue;
+        var asianComplete = last.Time % Day >= 7 * 3600;
+        for (var index = history.Count - 1; index >= 0; index--)
+        {
+            var bar = history[index];
+            var day = bar.Time / Day;
+            if (day < today - 1) break;
+            if (day == today - 1)
+            {
+                previousHigh = Math.Max(previousHigh ?? long.MinValue, bar.High);
+                previousLow = Math.Min(previousLow ?? long.MaxValue, bar.Low);
+                continue;
+            }
+
+            if (index != history.Count - 1)
+            {
+                todayHigh = Math.Max(todayHigh, bar.High);
+                todayLow = Math.Min(todayLow, bar.Low);
+                if (bar.Time % Day >= 7 * 3600)
+                {
+                    afterAsiaHigh = Math.Max(afterAsiaHigh, bar.High);
+                    afterAsiaLow = Math.Min(afterAsiaLow, bar.Low);
+                }
+            }
+
+            var secondOfDay = bar.Time % Day;
+            if (asianComplete && secondOfDay >= 3 * 3600 && secondOfDay + step <= 7 * 3600)
+            {
+                asianHigh = Math.Max(asianHigh ?? long.MinValue, bar.High);
+                asianLow = Math.Min(asianLow ?? long.MaxValue, bar.Low);
+            }
+        }
+
+        return new DayLevels(today, previousHigh, previousLow, asianHigh, asianLow, todayHigh, todayLow, afterAsiaHigh, afterAsiaLow);
+    }
+
+    /// <summary>One direction. Prices are mirrored for buys (x -> -x, high <-> low), so the logic is written once for sells.</summary>
+    private sealed class Side(bool selling)
+    {
+        private int stage; // 0 waiting for a sweep, 1 swept, 2 injected (waiting for the retracement)
+        private long day, extreme, structure, legEnd, zoneLow, target;
+        private int barsInStage;
+
+        public void Reset() => stage = 0;
+
+        private long H(HistoricalBar bar) => selling ? bar.High : -bar.Low;
+        private long L(HistoricalBar bar) => selling ? bar.Low : -bar.High;
+        private long O(HistoricalBar bar) => selling ? bar.Open : -bar.Open;
+        private long C(HistoricalBar bar) => selling ? bar.Close : -bar.Close;
+
+        public StrategySignal? Step(IReadOnlyList<HistoricalBar> history, DayLevels levels, decimal average, decimal atr, decimal displacementAtr, int expiryBars, decimal? fixedTargetR)
+        {
+            var bar = history[^1];
+            if (stage != 0 && levels.Today != day) stage = 0;
+            var trend = selling ? bar.Close < average : bar.Close > average;
+            // Liquidity above (for a sell) and its opposite target, in mirrored prices.
+            // "Already swept" compares with today's earlier bars; for the Asian range, only the bars after it.
+            static long Mirror(long low) => low == long.MaxValue ? long.MinValue : -low;
+            (long Level, long? Opposite, long Before)[] pools = selling
+                ? [(levels.PreviousHigh ?? long.MaxValue, levels.PreviousLow, levels.TodayHighBefore), (levels.AsianHigh ?? long.MaxValue, levels.AsianLow, levels.AfterAsiaHighBefore)]
+                : [(levels.PreviousLow is { } pl ? -pl : long.MaxValue, levels.PreviousHigh is { } ph ? -ph : null, Mirror(levels.TodayLowBefore)),
+                   (levels.AsianLow is { } al ? -al : long.MaxValue, levels.AsianHigh is { } ah ? -ah : null, Mirror(levels.AfterAsiaLowBefore))];
+
+            switch (stage)
+            {
+                case 0:
+                    if (!trend || history.Count < StructureBars + 2) return null;
+                    foreach (var (level, opposite, before) in pools)
+                    {
+                        if (level == long.MaxValue || opposite is null || H(bar) <= level || before > level) continue;
+                        stage = 1;
+                        day = levels.Today;
+                        extreme = H(bar);
+                        target = opposite.Value; // already mirrored
+                        structure = long.MaxValue;
+                        for (var index = history.Count - 1 - StructureBars; index < history.Count - 1; index++) structure = Math.Min(structure, L(history[index]));
+                        barsInStage = 0;
+                        return null;
+                    }
+
+                    return null;
+                case 1:
+                    extreme = Math.Max(extreme, H(bar));
+                    if (++barsInStage > expiryBars) { stage = 0; return null; }
+                    if (C(bar) < structure && O(bar) - C(bar) >= displacementAtr * atr)
+                    {
+                        legEnd = L(bar);
+                        var range = extreme - legEnd;
+                        if (range <= 0) { stage = 0; return null; }
+                        zoneLow = legEnd + (long)Math.Round(range * 0.618m);
+                        var zoneHigh = legEnd + (long)Math.Round(range * 0.786m);
+                        // Order block: the last bar that moved with the sweep (up for a sell) before the injection.
+                        HistoricalBar? block = null;
+                        for (var index = history.Count - 2; index >= Math.Max(0, history.Count - 2 - expiryBars); index--)
+                            if (C(history[index]) > O(history[index])) { block = history[index]; break; }
+                        if (block is null || H(block.Value) < zoneLow || L(block.Value) > zoneHigh || C(bar) <= target) { stage = 0; return null; }
+                        stage = 2;
+                        barsInStage = 0;
+                    }
+
+                    return null;
+                default:
+                    if (++barsInStage > expiryBars || H(bar) > extreme) { stage = 0; return null; }
+                    if (H(bar) < zoneLow || C(bar) >= extreme) return null;
+                    stage = 0;
+                    var buffer = (long)Math.Ceiling(atr * 0.1m);
+                    var stop = extreme - C(bar) + buffer;
+                    var reward = fixedTargetR is { } r ? (long)Math.Ceiling(stop * r) : C(bar) - target;
+                    if (stop <= 0 || reward < stop) return null;
+                    return new StrategySignal(selling ? TradeSide.Short : TradeSide.Long, stop, reward,
+                        selling ? "liquidity taken above, bank injection down, retracement into the order block" : "liquidity taken below, bank injection up, retracement into the order block");
+            }
+        }
+    }
+}

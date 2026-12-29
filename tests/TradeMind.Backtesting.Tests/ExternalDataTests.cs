@@ -114,4 +114,61 @@ public sealed class ExternalDataTests
         Assert.Equal(TradeSide.Short, signal!.Side); // 09:30 to 10:00 went down
         Assert.Equal(30 * 60, signal.MaxHoldingSeconds);
     }
+
+    [Fact]
+    public void TheSmtStrategySellsAFailedSweepThatTheReferenceDidNotConfirm()
+    {
+        static List<HistoricalBar> Range(int count) =>
+            [.. Enumerable.Range(0, count).Select(index => new HistoricalBar(1_800_000_000L + index * 900L, 100000, 100100, 99900, 100000, 10, 10, 0))];
+        var bars = Range(40);
+        bars[38] = bars[38] with { High = 100300, Close = 100050 };
+        bars[39] = bars[39] with { Open = 100050, Low = 99800, Close = 99850 };
+        var context = new StrategyContext(0.01m, 900, false);
+
+        var unconfirmed = new SmtDivergenceStrategy(Range(40), lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
+        var confirmedReference = Range(40);
+        confirmedReference[38] = confirmedReference[38] with { High = 100300 };
+        var confirmed = new SmtDivergenceStrategy(confirmedReference, lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
+        var missingReference = new SmtDivergenceStrategy(Range(30), lookback: 20, window: 2).OnBarClose(bars, context);
+
+        Assert.Equal(TradeSide.Short, unconfirmed!.Side);
+        Assert.Equal(100300 - 99850, unconfirmed.StopPoints);
+        Assert.Equal(2 * (100300 - 99850), unconfirmed.TargetPoints);
+        Assert.Null(confirmed); // both markets made the new high: no divergence
+        Assert.Null(missingReference);
+    }
+
+    [Fact]
+    public void TheIctStrategySellsTheRetracementAfterTheAsianHighIsTakenAndPriceIsInjectedDown()
+    {
+        const long price = 200000;
+        var dayStart = 1_800_000_000L - (1_800_000_000L % 86400) + 86400 * 2; // today 00:00 server
+        var bars = new List<HistoricalBar>();
+        // Two previous days falling from price + 2000: a downtrend, with liquidity far above.
+        for (var index = 0; index < 192; index++)
+        {
+            var level = price + 2000 - (index * 10);
+            bars.Add(new HistoricalBar(dayStart - (192 - index) * 900L, level, level + 20, level - 25, level - 5, 10, 10, 0));
+        }
+
+        // Today, flat until 08:00 server; the Asian range (03:00 to 07:00) has a deep low at price - 300.
+        for (var time = dayStart; time < dayStart + 8 * 3600; time += 900)
+            bars.Add(new HistoricalBar(time, price, price + 20, time == dayStart + 5 * 3600 ? price - 300 : price - 20, price, 10, 10, 0));
+        bars.Add(new HistoricalBar(dayStart + 8 * 3600, price, price + 60, price - 20, price + 10, 10, 10, 0));            // takes the Asian high
+        bars.Add(new HistoricalBar(dayStart + 8 * 3600 + 900, price + 10, price + 15, price - 110, price - 100, 10, 10, 0)); // bank injection down
+        bars.Add(new HistoricalBar(dayStart + 8 * 3600 + 1800, price - 100, price, price - 105, price - 10, 10, 10, 0));    // back into the 61.8-78.6 % zone
+
+        var strategy = new IctLiquiditySweepStrategy(displacementAtr: 1m, expiryBars: 16);
+        var context = new StrategyContext(0.01m, 900, false);
+        StrategySignal? signal = null;
+        for (var count = 1; count <= bars.Count; count++)
+        {
+            var result = strategy.OnBarClose(bars[..count], context);
+            if (result is not null) { Assert.Equal(bars.Count, count); signal = result; }
+        }
+
+        Assert.Equal(TradeSide.Short, signal!.Side);
+        Assert.InRange(signal.StopPoints, 70, 90); // behind the sweep high (price + 60) from price - 10, plus 0.1 ATR
+        Assert.Equal(290, signal.TargetPoints);   // opposite liquidity: the Asian low
+    }
 }

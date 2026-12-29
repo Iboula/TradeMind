@@ -62,7 +62,8 @@ public sealed record ExternalMarketData(
     TimedSeries? OpenInterest,
     TimedSeries? RetailLongShortRatio,
     IReadOnlyList<MacroEvent>? MacroEvents,
-    TimedSeries? KronosReturn = null)
+    TimedSeries? KronosReturn = null,
+    IReadOnlyList<TradeMind.MarketHistory.Domain.HistoricalBar>? ReferenceBars = null)
 {
     public static ExternalMarketData None { get; } = new(null, null, null, null);
 }
