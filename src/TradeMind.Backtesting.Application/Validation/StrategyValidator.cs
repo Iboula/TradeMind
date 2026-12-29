@@ -11,7 +11,8 @@ public sealed record ValidationSettings(
     int MinimumTrades = 30,
     decimal Significance = 0.05m,
     int MinimumInSampleTrades = 10,
-    int Seed = 20261229);
+    int Seed = 20261229,
+    int Trials = 1);
 
 /// <summary>
 /// Statistical validation (spec 010, E7). The parameters are chosen on the in-sample part only; the chosen
@@ -133,6 +134,61 @@ public sealed class StrategyValidator(BacktestEngine engine)
     private async Task<ValidationReport> JudgeAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, StrategyVariant selected, IReadOnlyList<VariantResult> variants, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
     {
         var runs = await RunWindowsAsync(windows, selected.Factory, settings, cancellationToken).ConfigureAwait(false);
+        return await JudgeRunsAsync(dataset, strategyName, firstTime, windows, runs, selected.Label, variants, null, settings, validation, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Rolling walk-forward: tune on <paramref name="trainMonths"/> calendar months, test the chosen variant on
+    /// the next <paramref name="testMonths"/>, move forward by the test length and repeat. Every month restarts
+    /// from the same capital. Only the test months are judged, pooled across folds.
+    /// </summary>
+    public async Task<ValidationReport> WalkForwardAsync(HistoricalBarDataset dataset, string strategyName, IReadOnlyList<StrategyVariant> variants, BacktestSettings settings, ValidationSettings validation, int trainMonths, int testMonths, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        ArgumentNullException.ThrowIfNull(variants);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(validation);
+        if (variants.Count == 0) throw new ArgumentException("At least one variant is required.", nameof(variants));
+        if (trainMonths < 1 || testMonths < 1) throw new ArgumentOutOfRangeException(nameof(trainMonths), "Train and test lengths must be at least one month.");
+        var months = Months(dataset);
+        if (months.Count < trainMonths + testMonths) throw new ArgumentException($"The walk-forward needs at least {trainMonths + testMonths} months of data; got {months.Count}.", nameof(dataset));
+
+        var testWindows = new List<HistoricalBarDataset>();
+        var testRuns = new List<BacktestResult>();
+        var folds = new List<WalkForwardFold>();
+        for (var start = trainMonths; start < months.Count; start += testMonths)
+        {
+            var train = months.Skip(start - trainMonths).Take(trainMonths).ToArray();
+            var test = months.Skip(start).Take(testMonths).ToArray();
+            (StrategyVariant Variant, BacktestStatistics Statistics)? best = null;
+            foreach (var variant in variants)
+            {
+                var statistics = Combine(await RunWindowsAsync(train, variant.Factory, settings, cancellationToken).ConfigureAwait(false));
+                var eligible = statistics.Trades >= validation.MinimumInSampleTrades;
+                if (best is null
+                    || (eligible && (best.Value.Statistics.Trades < validation.MinimumInSampleTrades || statistics.AverageR > best.Value.Statistics.AverageR))
+                    || (!eligible && best.Value.Statistics.Trades < validation.MinimumInSampleTrades && statistics.Trades > best.Value.Statistics.Trades))
+                    best = (variant, statistics);
+            }
+
+            var runs = await RunWindowsAsync(test, best!.Value.Variant.Factory, settings, cancellationToken).ConfigureAwait(false);
+            var combined = Combine(runs);
+            testWindows.AddRange(test);
+            testRuns.AddRange(runs);
+            folds.Add(new WalkForwardFold(
+                $"{ServerMonth(test[0])} to {ServerMonth(test[^1])} (server time)",
+                settings.Clock.ToUtc(train[0].Bars[0].Time), settings.Clock.ToUtc(test[0].Bars[0].Time), settings.Clock.ToUtc(test[^1].Bars[^1].Time),
+                best.Value.Variant.Label, best.Value.Statistics.AverageR, combined.Trades, combined.NetProfit, combined.AverageR));
+        }
+
+        var labels = string.Join(" | ", folds.Select(fold => fold.SelectedVariant).Distinct());
+        return await JudgeRunsAsync(dataset, strategyName, months[0].Bars[0].Time, testWindows, testRuns, labels, [], folds, settings, validation, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string ServerMonth(HistoricalBarDataset month) => DateTimeOffset.FromUnixTimeSeconds(month.Bars[0].Time).ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task<ValidationReport> JudgeRunsAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, IReadOnlyList<BacktestResult> runs, string selectedLabel, IReadOnlyList<VariantResult> variants, IReadOnlyList<WalkForwardFold>? folds, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
+    {
         var rMultiples = runs.SelectMany(run => run.Trades).Select(trade => trade.RMultiple).ToArray();
         var interval = Bootstrap(rMultiples, validation.BootstrapIterations, validation.Seed);
         var benchmark = await RandomBenchmarkAsync(windows, Combine(runs), settings, validation, cancellationToken).ConfigureAwait(false);
@@ -149,7 +205,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
         {
             if (statistics.NetProfit <= 0) reasons.Add($"Out of sample the net result is {statistics.NetProfit} {runs[0].Currency} after costs.");
             if (interval.Lower95 <= 0) reasons.Add($"The 95% interval of the expectancy is [{interval.Lower95}R; {interval.Upper95}R]; it includes zero or less.");
-            if (benchmark.PValueAverageR >= validation.Significance) reasons.Add($"Random entries do as well in {benchmark.PValueAverageR:P0} of the runs (needs below {validation.Significance:P0}).");
+            if (benchmark.PValueAverageR >= validation.Significance) reasons.Add($"Random entries do as well in {benchmark.PValueAverageR:P1} of the runs (needs below {validation.Significance:P2}{(validation.Trials > 1 ? $", 5% shared by {validation.Trials} trials" : "")}).");
             verdict = reasons.Count == 0 ? ValidationVerdict.Edge : ValidationVerdict.NoEdge;
             if (verdict == ValidationVerdict.Edge) reasons.Add("Profitable out of sample, expectancy above zero with 95% confidence, and better than random entries.");
         }
@@ -158,7 +214,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
             strategyName, dataset.Manifest.Instrument,
             settings.Clock.ToUtc(firstTime), settings.Clock.ToUtc(windows[0].Bars[0].Time), settings.Clock.ToUtc(windows[^1].Bars[^1].Time),
             variants,
-            selected.Label, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons);
+            selectedLabel, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons, folds, validation.Trials, validation.Significance);
     }
 
     public static (HistoricalBarDataset InSample, HistoricalBarDataset OutOfSample) Split(HistoricalBarDataset dataset, decimal inSampleShare)

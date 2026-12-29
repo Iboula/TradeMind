@@ -1,0 +1,50 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TradeMind.Backtesting.Domain;
+
+namespace TradeMind.Backtesting.Application.Validation;
+
+/// <summary>
+/// Append-only record of every test on the reserved final period (spec 011). The more candidates are
+/// tried there, the more likely one passes by luck, so the 5% error budget is shared: trial n must beat
+/// random entries with p below 0.05 / n (Bonferroni). A variant can use the reserved period only once.
+/// </summary>
+public static class HoldoutLedger
+{
+    public const decimal FamilyErrorRate = 0.05m;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
+    };
+
+    public static IReadOnlyList<HoldoutEntry> Read(string path)
+    {
+        if (!File.Exists(path)) return [];
+        return File.ReadAllLines(path)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => JsonSerializer.Deserialize<HoldoutEntry>(line, Json) ?? throw new InvalidDataException($"Unreadable ledger line in {path}."))
+            .ToArray();
+    }
+
+    /// <summary>The trial number and the significance threshold for the next use of the reserved period.</summary>
+    public static (int Trial, decimal Significance) Next(IReadOnlyList<HoldoutEntry> entries, string instrument, string strategy, string variant)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (entries.Any(entry => entry.Instrument == instrument && entry.Strategy == strategy && entry.Variant == variant))
+            throw new InvalidOperationException($"{strategy} ({variant}) on {instrument} has already used the reserved period; it cannot be tested there again.");
+        var trial = entries.Count(entry => entry.Instrument == instrument) + 1;
+        return (trial, Math.Round(FamilyErrorRate / trial, 6));
+    }
+
+    /// <summary>Enough random runs for the smallest achievable p-value to be well below the threshold.</summary>
+    public static int RandomRunsFor(decimal significance) => Math.Max(200, (int)Math.Ceiling(10m / significance));
+
+    public static void Append(string path, HoldoutEntry entry)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        File.AppendAllText(path, JsonSerializer.Serialize(entry, Json) + Environment.NewLine);
+    }
+}
