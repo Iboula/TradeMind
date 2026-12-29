@@ -71,4 +71,23 @@ public sealed class ExternalDataTests
         Assert.Null(after);
         Assert.Null(new MacroReactionStrategy([release with { Name = "FOMC statement" }], onlyEvent: "US CPI").OnBarClose(bars[..31], context));
     }
+
+    [Fact]
+    public void TheKronosStrategyOnlyUsesAForecastMadeAtThisBarsClose()
+    {
+        var bars = Flat(40);
+        for (var index = 0; index < bars.Count; index++) bars[index] = bars[index] with { High = 100010, Low = 99990 };
+        var closeOf30 = bars[30].Time + 60;
+        // +0.1% predicted: 100 points, far above 0.5 x ATR (20 points).
+        var forecasts = new TimedSeries([new TimedValue(closeOf30, 0.001m)]);
+        var strategy = new KronosForecastStrategy(forecasts, 0.5m, 1m, 10m, 3600);
+        var context = new StrategyContext(0.01m, 60, false);
+
+        Assert.Null(strategy.OnBarClose(bars[..30], context));
+        var signal = strategy.OnBarClose(bars[..31], context);
+        Assert.Null(strategy.OnBarClose(bars[..32], context));
+
+        Assert.Equal(TradeSide.Long, signal!.Side);
+        Assert.Equal(3600, signal.MaxHoldingSeconds);
+    }
 }

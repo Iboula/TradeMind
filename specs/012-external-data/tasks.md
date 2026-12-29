@@ -5,6 +5,6 @@
 - [x] T3 — Sortie à l'heure dans le moteur de backtest
 - [x] T4 — Six familles et leurs grilles
 - [x] T5 — Tests (4), walk-forward sur 2025-2026
-- [ ] T6 — Tests de robustesse (coûts doublés, entrée retardée, réglages ±50 %) pour tout candidat
-- [ ] T7 — Kronos (licence, fin d'entraînement, test postérieur seulement)
-- [ ] T8 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T6 — Tests de robustesse : voir la spec 013
+- [x] T7 — Kronos : voir la spec 014
+- [x] T8 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR #50)

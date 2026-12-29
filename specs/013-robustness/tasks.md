@@ -5,5 +5,5 @@
 - [x] T3 — holdout exige un rapport de robustesse réussi
 - [x] T4 — Tests (2), essai sur trois candidats
 - [x] T5 — Kronos : licence vérifiée ; fin d'entraînement non publiée, test seulement à partir du 1er octobre 2025
-- [ ] T6 — Kronos : télécharger les poids (accès à huggingface.co à autoriser), prévisions, walk-forward
-- [ ] T7 — CI verte, revue, puis validation par Ibrahima avant la fusion
+- [x] T6 — Kronos : voir la spec 014
+- [x] T7 — CI verte, revue, puis validation par Ibrahima avant la fusion (PR #50)

@@ -171,3 +171,26 @@ public sealed class IntradayMomentumStrategy(TradeMind.MarketHistory.Application
         return DataStrategy.Signal(history, move > 0 ? TradeSide.Long : TradeSide.Short, stopAtr, 10m, "first part of the UTC day predicts its end", holdMinutes * 60L);
     }
 }
+
+/// <summary>
+/// Kronos foundation-model forecast (spec 014): at the hour, if the predicted one-hour move is larger than
+/// <c>thresholdAtr</c> times the ATR, trades in its direction; closes after one hour or at the stop/target.
+/// </summary>
+public sealed class KronosForecastStrategy(TimedSeries forecasts, decimal thresholdAtr = 0.5m, decimal stopAtr = 1m, decimal targetR = 10m, long holdSeconds = 3600) : IBarStrategy
+{
+    public string Name => $"kronos(move>{thresholdAtr}xATR, stop={stopAtr}xATR, target={targetR}R, exit {holdSeconds / 60} min)";
+
+    public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
+    {
+        if (context.PositionOpen || history.Count < 20) return null;
+        var now = DataStrategy.CloseTime(history[^1], context);
+        var forecast = forecasts.AsOf(now);
+        // Only a forecast made exactly at this bar's close.
+        if (forecast is null || forecast.Value.AvailableAt != now) return null;
+        var atr = Indicators.AverageTrueRange(history, 14);
+        if (atr is not > 0) return null;
+        var expectedPoints = forecast.Value.Value * history[^1].Close;
+        if (Math.Abs(expectedPoints) < thresholdAtr * atr.Value) return null;
+        return DataStrategy.Signal(history, expectedPoints > 0 ? TradeSide.Long : TradeSide.Short, stopAtr, targetR, $"Kronos predicts {forecast.Value.Value:P2} in one hour", holdSeconds);
+    }
+}
