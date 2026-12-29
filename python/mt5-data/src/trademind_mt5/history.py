@@ -11,6 +11,31 @@ from .terminal import Terminal, require_demo
 
 BAR_WINDOW = timedelta(days=30)
 TICK_WINDOW = timedelta(days=1)
+# Longest normal closure (weekend plus a holiday). A larger gap at either end of the range means
+# the terminal did not return the requested history, usually because of the "Max bars in chart" limit.
+MAX_EDGE_GAP = timedelta(days=4)
+
+
+class IncompleteHistory(Exception):
+    """The terminal returned less history than requested."""
+
+
+def check_coverage(bars: list[Bar], start: datetime, end: datetime) -> None:
+    """Raises IncompleteHistory when the bars do not reach both ends of the requested range."""
+    if not bars:
+        raise IncompleteHistory("The terminal returned no bars for the requested range.")
+    first = datetime.fromtimestamp(bars[0].time, tz=start.tzinfo)
+    last = datetime.fromtimestamp(bars[-1].time, tz=end.tzinfo)
+    problems = []
+    if first - start > MAX_EDGE_GAP:
+        problems.append(f"the first bar is {first:%Y-%m-%d %H:%M}, the range starts {start:%Y-%m-%d}")
+    if end - last > MAX_EDGE_GAP:
+        problems.append(f"the last bar is {last:%Y-%m-%d %H:%M}, the range ends {end:%Y-%m-%d}")
+    if problems:
+        raise IncompleteHistory(
+            "Incomplete history: " + "; ".join(problems) + f" ({len(bars)} bars). "
+            "In MT5, set Tools > Options > Charts > Max bars in chart to Unlimited, restart the terminal and export again, "
+            "or pass --allow-partial to keep this shorter range.")
 
 
 def windows(start: datetime, end: datetime, size: timedelta) -> Iterator[tuple[datetime, datetime]]:

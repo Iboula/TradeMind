@@ -43,6 +43,8 @@ trademind-mt5 verify data/mt5/XAUUSD_M1_20250101_20260101.manifest.json
 
 `--to` is exclusive. Files go to `data/mt5/` by default (ignored by git).
 
+`bars` stops with exit code 4 when the terminal returns history that starts or ends more than 4 days away from the requested range (longer than a weekend plus a holiday). This is usually the MT5 limit **Tools > Options > Charts > Max bars in chart**: set it to Unlimited, restart the terminal and export again. `--allow-partial` writes the shorter file anyway, with a warning.
+
 ## Output
 
 Each dataset is a gzip CSV plus a manifest:
@@ -66,7 +68,7 @@ dotnet run --project src/TradeMind.MarketHistory.Cli -- import  data/mt5/XAUUSD_
 dotnet run --project src/TradeMind.MarketHistory.Cli -- spec    data/mt5/XAUUSD_spec.json 7.00
 ```
 
-`check` needs no database. `import` refuses an altered or non-demo file (exit code 2), skips a file already imported, adds only new bars when exports overlap, and refuses the whole file if a stored bar differs (exit code 3). `spec` shows the risk engine specification built from the contract and the round-trip commission per lot you give. The connection string is read only from the environment variable.
+`check` needs no database. `import` refuses an altered or non-demo file (exit code 2), skips a file already imported, adds only new bars when exports overlap, and refuses the whole file if a stored bar differs (exit code 3). `spec` shows the risk engine specification built from the contract and the round-trip commission per lot you give. MT5 reports a spread of 0 when the market is closed, and a zero spread is refused: give the spread in points, or a bar manifest of the same instrument to use the 95th percentile of the observed spreads (`spec data/mt5/XAUUSD_spec.json 7.00 data/mt5/XAUUSD_M1_....manifest.json`). The tick value and the commission are in the **account currency**; the risk profile must use the same currency or the risk engine refuses the trade. The connection string is read only from the environment variable.
 
 ## Tests
 

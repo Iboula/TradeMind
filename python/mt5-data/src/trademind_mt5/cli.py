@@ -1,4 +1,7 @@
-"""Command line: `trademind-mt5 specs|bars|ticks|verify`. Credentials come from environment variables only."""
+"""Command line: `trademind-mt5 specs|bars|ticks|verify`. Credentials come from environment variables only.
+
+Exit codes: 0 success, 1 error, 2 non-demo account, 3 file mismatch, 4 incomplete history.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import export
-from .history import import_bars, import_ticks
+from .history import IncompleteHistory, check_coverage, import_bars, import_ticks
 from .models import TIMEFRAMES
 from .specs import read_contract_spec
 from .terminal import DemoAccountRequired, MetaTrader5Terminal, Terminal, TerminalError
@@ -41,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     bars.add_argument("--timeframe", choices=TIMEFRAMES, required=True)
     bars.add_argument("--from", dest="start", type=_date, required=True, help="Start date, YYYY-MM-DD (inclusive).")
     bars.add_argument("--to", dest="end", type=_date, required=True, help="End date, YYYY-MM-DD (exclusive).")
+    bars.add_argument("--allow-partial", action="store_true", help="Write the file even if the terminal returned a shorter range.")
     ticks = commands.add_parser("ticks", help="Export every tick with its spread.")
     add_common(ticks)
     ticks.add_argument("--from", dest="start", type=_date, required=True)
@@ -80,6 +84,13 @@ def run(argv: Sequence[str], terminal_factory: Callable[[], Terminal] = terminal
             path = export.write_spec(args.out, spec, server, now())
         elif args.command == "bars":
             bars = import_bars(terminal, args.symbol, args.timeframe, spec.point, args.start, args.end)
+            try:
+                check_coverage(bars, args.start, args.end)
+            except IncompleteHistory as exc:
+                if not args.allow_partial or not bars:
+                    print(f"Refused: {exc}", file=sys.stderr)
+                    return 4
+                print(f"Warning: {exc}", file=sys.stderr)
             path = export.write_bars(args.out, spec, args.timeframe, bars, args.start, args.end, server, now())
         else:
             ticks = import_ticks(terminal, args.symbol, spec.point, args.start, args.end)

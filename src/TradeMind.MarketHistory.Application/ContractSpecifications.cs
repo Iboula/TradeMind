@@ -43,8 +43,9 @@ public static class ContractSpecifications
 
     /// <summary>
     /// Builds the risk engine's instrument specification from the real contract. The commission is not
-    /// exposed by MT5, so it must be given; the spread defaults to the spread read with the specification
-    /// and should be set to the widest spread expected.
+    /// exposed by MT5, so it must be given. The spread defaults to the spread read with the specification;
+    /// it should be the widest spread expected (see <see cref="SpreadPercentile"/>). A zero spread is
+    /// refused: MT5 reports 0 when the market is closed, and a zero cost would make positions too large.
     /// </summary>
     public static InstrumentRiskSpecification ToRiskSpecification(this ContractSpecification specification, decimal roundTripCommissionPerLot, decimal? spreadPoints = null)
     {
@@ -53,6 +54,8 @@ public static class ContractSpecifications
         var accountCurrency = new CurrencyCode(specification.AccountCurrency);
         var points = spreadPoints ?? specification.CurrentSpreadPoints;
         if (points < 0) throw new ArgumentOutOfRangeException(nameof(spreadPoints));
+        if (points == 0)
+            throw new MarketDatasetException("SPREAD_REQUIRED", "The spread is 0 (MT5 reports 0 when the market is closed). Give the widest expected spread in points, for example the 95th percentile of the exported bars.");
         var spreadTicks = points * specification.Point / specification.TickSize;
         return new InstrumentRiskSpecification(
             new Instrument(specification.Instrument),
@@ -64,5 +67,19 @@ public static class ContractSpecifications
             specification.VolumeMax,
             exposurePerQuantity: null,
             tradingCosts: new InstrumentTradingCosts(spreadTicks, new Money(roundTripCommissionPerLot, accountCurrency)));
+    }
+
+    /// <summary>
+    /// Spread in points that the given share of bars does not exceed (nearest-rank method), for example
+    /// 0.95 for the 95th percentile of the spreads observed in an export.
+    /// </summary>
+    public static int SpreadPercentile(IReadOnlyList<HistoricalBar> bars, decimal share)
+    {
+        ArgumentNullException.ThrowIfNull(bars);
+        if (bars.Count == 0) throw new ArgumentException("At least one bar is required.", nameof(bars));
+        if (share <= 0 || share > 1) throw new ArgumentOutOfRangeException(nameof(share));
+        var spreads = bars.Select(bar => bar.Spread).Order().ToArray();
+        var rank = (int)Math.Ceiling(share * spreads.Length);
+        return spreads[Math.Max(rank, 1) - 1];
     }
 }

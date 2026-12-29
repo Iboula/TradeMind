@@ -71,4 +71,42 @@ public sealed class ContractSpecificationTests
     [Fact]
     public void RejectsANegativeCommission() =>
         Assert.Throws<ArgumentOutOfRangeException>(() => ContractSpecifications.Read(FixtureJson).ToRiskSpecification(-1m));
+
+    [Fact]
+    public void RefusesAZeroSpreadAsReadWhenTheMarketIsClosed()
+    {
+        // Real VT Markets demo export, 29 December 2026: current_spread_points was 0 for XAUUSD and BTCUSD.
+        var json = FixtureJson.Replace("\"current_spread_points\": 25", "\"current_spread_points\": 0", StringComparison.Ordinal);
+        var specification = ContractSpecifications.Read(json);
+
+        Assert.Equal("SPREAD_REQUIRED", Assert.Throws<MarketDatasetException>(() => specification.ToRiskSpecification(7m)).Code);
+        Assert.Equal("SPREAD_REQUIRED", Assert.Throws<MarketDatasetException>(() => specification.ToRiskSpecification(7m, spreadPoints: 0m)).Code);
+        Assert.Equal(30m, specification.ToRiskSpecification(7m, spreadPoints: 30m).TradingCosts!.SpreadTicks);
+    }
+
+    [Fact]
+    public void KeepsTheAccountCurrencyOfAnEuroDemoAccount()
+    {
+        var json = FixtureJson.Replace("\"account_currency\": \"USD\"", "\"account_currency\": \"EUR\"", StringComparison.Ordinal)
+            .Replace("\"tick_value\": \"1\"", "\"tick_value\": \"0.9375673876559878\"", StringComparison.Ordinal);
+
+        var risk = ContractSpecifications.Read(json).ToRiskSpecification(7m);
+
+        Assert.Equal("EUR", risk.TickValue.Currency.Value);
+        Assert.Equal(0.9375673876559878m, risk.TickValue.Amount);
+        Assert.Equal("EUR", risk.TradingCosts!.CommissionPerQuantity.Currency.Value);
+        Assert.Equal("USD", risk.QuoteCurrency.Value);
+    }
+
+    [Theory]
+    [InlineData(0.5, 20)]
+    [InlineData(0.95, 40)]
+    [InlineData(1.0, 90)]
+    public void MeasuresTheSpreadPercentileFromTheBars(decimal share, int expected)
+    {
+        var bars = Enumerable.Range(0, 20).Select(index => Bar(Start + (index * 60L)) with { Spread = index < 10 ? 10 : index < 19 ? 40 : 90 }).ToArray();
+        bars[9] = bars[9] with { Spread = 20 };
+
+        Assert.Equal(expected, ContractSpecifications.SpreadPercentile(bars, share));
+    }
 }

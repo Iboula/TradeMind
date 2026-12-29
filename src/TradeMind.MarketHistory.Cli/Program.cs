@@ -29,8 +29,8 @@ public static class Program
                         Console.WriteLine($"OK {Path.GetFileName(path)}: {dataset.Manifest.Instrument} {dataset.Manifest.Timeframe}, {dataset.Bars.Count} bars.");
                     }
                     return 0;
-                case "spec" when args.Length is 2 or 3:
-                    return Spec(args[1], args.Length == 3 ? args[2] : null);
+                case "spec" when args.Length is 2 or 3 or 4:
+                    return Spec(args[1], args.Length >= 3 ? args[2] : null, args.Length == 4 ? args[3] : null);
                 case "migrate" when args.Length == 1:
                     await using (var context = CreateContext())
                     {
@@ -74,7 +74,7 @@ public static class Program
         return exitCode;
     }
 
-    private static int Spec(string path, string? commission)
+    private static int Spec(string path, string? commission, string? spread)
     {
         var specification = ContractSpecifications.Read(File.ReadAllText(path));
         Console.WriteLine($"{specification.Instrument} ({specification.BrokerSymbol}): point {specification.Point}, tick size {specification.TickSize}, tick value {specification.TickValue} {specification.AccountCurrency}, contract {specification.ContractSize}.");
@@ -91,7 +91,31 @@ public static class Program
             return 1;
         }
 
-        var risk = specification.ToRiskSpecification(value);
+        decimal? spreadPoints = null;
+        if (spread is not null && spread.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            var bars = Mt5DatasetReader.ReadBars(spread);
+            if (!string.Equals(bars.Manifest.Instrument, specification.Instrument, StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine($"The bars are for {bars.Manifest.Instrument}, the specification for {specification.Instrument}.");
+                return 1;
+            }
+
+            spreadPoints = ContractSpecifications.SpreadPercentile(bars.Bars, 0.95m);
+            Console.WriteLine($"Spread in {bars.Bars.Count} bars: median {ContractSpecifications.SpreadPercentile(bars.Bars, 0.5m)}, 95th percentile {spreadPoints}, 99th {ContractSpecifications.SpreadPercentile(bars.Bars, 0.99m)}, max {bars.Bars.Max(bar => bar.Spread)} points. Using the 95th percentile.");
+        }
+        else if (spread is not null)
+        {
+            if (!decimal.TryParse(spread, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) || parsed <= 0)
+            {
+                Console.Error.WriteLine("The spread must be a positive number of points, or a bar manifest to measure it from.");
+                return 1;
+            }
+
+            spreadPoints = parsed;
+        }
+
+        var risk = specification.ToRiskSpecification(value, spreadPoints);
         var costs = risk.TradingCosts!;
         Console.WriteLine($"Risk engine: tick size {risk.TickSize}, tick value {risk.TickValue.Amount} {risk.TickValue.Currency.Value}, spread {costs.SpreadTicks} ticks, commission {costs.CommissionPerQuantity.Amount} per lot, quantity {risk.MinimumQuantity}..{risk.MaximumQuantity} step {risk.QuantityStep}.");
         return 0;
@@ -116,7 +140,7 @@ public static class Program
         Console.Error.WriteLine("""
             Usage:
               trademind-market-history check <manifest.json>...      verify exports without a database
-              trademind-market-history spec <SYMBOL_spec.json> [commission_per_lot]
+              trademind-market-history spec <SYMBOL_spec.json> [commission_per_lot [spread_points | bars.manifest.json]]
               trademind-market-history migrate                       create or update the tables
               trademind-market-history import <manifest.json>...     load verified exports
             The database connection string is read from TRADEMIND_MARKET_HISTORY_CONNECTION.

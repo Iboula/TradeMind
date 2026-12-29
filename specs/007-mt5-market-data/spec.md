@@ -47,6 +47,8 @@ La rentabilité d'une stratégie ne peut être jugée que sur les vraies donnée
 - **S11** Chevauchement identique : seules les nouvelles barres sont ajoutées.
 - **S12** Barre modifiée entre deux exports : `Conflict`, rien n'est écrit.
 - **S13** La base refuse une barre incohérente même sans passer par le lecteur.
+- **S15** Spread lu à 0 (marché fermé) : refusé ; il faut donner un spread, ou un manifeste de barres pour prendre le 95e centile observé.
+- **S16** Export dont le début ou la fin manque de plus de 4 jours (limite « Max bars in chart ») : refus, code de sortie 4, sauf `--allow-partial`.
 - **S14** Specs XAUUSD (tick 0,01, tick value 1 USD, spread 25 points, commission 7) : spécification de risque avec 25 ticks de spread et 7 USD de commission.
 
 ## Hors périmètre (parties suivantes)
