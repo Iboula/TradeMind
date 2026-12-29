@@ -12,7 +12,7 @@ La porte G2 exige qu'une stratégie montre un avantage statistique après coûts
 - Stop et objectif sont donnés en points depuis le prix du graphique. La perte au stop vaut donc la distance du stop plus le spread, exactement ce que calcule le moteur de risque.
 - Stop et objectif sont vérifiés sur chaque barre M1. Si les deux sont touchés dans la même minute, le stop passe en premier. Un stop sauté par un gap est exécuté à l'ouverture.
 - Spread : le plus grand entre celui de la barre et le spread configuré (33 points pour l'or, 1 712 pour le Bitcoin, mesurés sur les ticks). Commission par lot aller-retour. Swap chaque nuit au changement de jour du serveur, triple le mercredi.
-- Chaque trade est dimensionné et autorisé par le vrai moteur de risque (`RiskProfile.FromCapital`, 300 €, 1 % par trade, 3 % par jour, 10 % de drawdown, une position par instrument, pause après 3 pertes, pas de hausse du risque après une perte).
+- Chaque trade est dimensionné et autorisé par le vrai moteur de risque (`RiskProfile.FromCapital`, 300 €, 1 % par trade, 3 % par jour, 10 % de drawdown, une position par instrument, pause après 3 pertes, pas de hausse du lot après une perte).
 - Trous de données : aucune entrée sur la première barre après un trou ; aucune donnée n'est inventée (décision d'Ibrahima, 29 décembre 2026).
 - Contrôle anti-données futures : la stratégie est rejouée une seconde fois avec toutes les barres après le milieu de la période décalées de 5 % ; ses décisions avant ce point doivent être identiques, sinon le backtest est refusé (code de sortie 6).
 - Stratégies de référence : cassure de canal de Donchian et entrée au hasard (graine fixe), qui sert d'étalon : une stratégie qui ne fait pas mieux n'a pas d'avantage démontré.
@@ -37,11 +37,11 @@ La porte G2 exige qu'une stratégie montre un avantage statistique après coûts
 | --- | --- | --- | --- | --- | --- | --- |
 | Or, cassure | 894 | 891 | 0 | 0 € | – | 0 % |
 | Or, hasard | 404 | 400 | 0 | 0 € | – | 0 % |
-| Bitcoin, cassure | 963 | 938 | 24 | +5,37 € | 1,21 | 2,6 % |
-| Bitcoin, hasard | 579 | 547 | 31 | −16,95 € | 0,56 | 7,1 % |
+| Bitcoin, cassure | 916 | 835 | 80 | −15,13 € | 0,87 | 9,4 % |
+| Bitcoin, hasard | 585 | 567 | 16 | −30,00 € | 0,07 | 10 % (arrêt) |
 
 - Or : avec un stop à 1,5 ATR sur 15 minutes (environ 11 $), le lot minimum risque 9 à 18 € pour un budget de 3 €. Tout est refusé, comme prévu : le risque n'est jamais augmenté pour atteindre le lot minimum.
-- Bitcoin : la moitié des refus (453 sur 938 pour la cassure) vient de la règle « pas de hausse du risque après une perte », qui plafonne le risque au montant de la dernière perte jusqu'au prochain gain. 24 trades ne suffisent pas pour conclure : c'est l'objet de la validation statistique (E7).
+- Bitcoin : avec la première version de la règle anti-martingale (risque plafonné au montant de la dernière perte jusqu'au prochain gain), la moitié des refus venait de ce plafond (453 sur 938), pour 24 trades à +5,37 €. Le 29 décembre, Ibrahima a choisi de plafonner le lot plutôt que le montant. Résultat : 80 trades, −15,13 €, facteur de profit 0,87. La cassure de référence n'a donc pas d'avantage après coûts sur cette période. L'entrée au hasard atteint la limite de drawdown de 10 % et le moteur de risque arrête de trader, comme prévu.
 
 ## Hors périmètre (parties suivantes)
 

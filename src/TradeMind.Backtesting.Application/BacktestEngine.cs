@@ -170,7 +170,7 @@ public sealed class BacktestEngine
             {
                 TradingHistory = new TradingHistoryContext(
                     settings.Instrument.Instrument, 0, consecutiveLossesToday,
-                    lastTrade is { NetProfit: < 0 }, lastTrade is { NetProfit: < 0 } last ? Money(last.RiskAtEntry) : null)
+                    lastTrade is { NetProfit: < 0 }, lastTrade?.Quantity)
             };
             var assessment = await riskEngine.AssessAsync(request, cancellationToken).ConfigureAwait(false);
             if (assessment.Verdict is not (RiskVerdict.Approved or RiskVerdict.Reduced) || assessment.PositionSize is not { FinalQuantity: > 0 } size)

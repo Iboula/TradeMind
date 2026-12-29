@@ -143,14 +143,9 @@ public sealed class DefaultRiskEligibilityPolicy(
 
         if (profile.ForbidRiskIncreaseAfterLoss && history.LastClosedTradeWasLoss)
         {
-            if (history.LastClosedTradeRisk is not { } lastRisk)
+            if (history.LastClosedTradeQuantity is null)
             {
-                return Reject(RiskRejectionCode.TradingHistoryRequired, "The risk of the last losing trade is required to prevent a risk increase after a loss.");
-            }
-
-            if (lastRisk.Currency != profile.AccountCurrency)
-            {
-                return Reject(RiskRejectionCode.CurrencyMismatch, "The last trade risk must use the account currency.");
+                return Reject(RiskRejectionCode.TradingHistoryRequired, "The quantity of the last losing trade is required to prevent a position increase after a loss.");
             }
         }
 
@@ -251,6 +246,16 @@ public sealed class DefaultPositionSizingPolicy : IPositionSizingPolicy
             finalQuantity = FloorToStep(specification.MaximumQuantity, specification.QuantityStep);
             reduced = true;
             reductions.Add("maximum-quantity-limit");
+        }
+
+        // Anti-martingale (spec 005, revised 29 December 2026): after a loss the quantity never grows.
+        if (request.RiskProfile.ForbidRiskIncreaseAfterLoss
+            && request.TradingHistory is { LastClosedTradeWasLoss: true, LastClosedTradeQuantity: { } lastQuantity }
+            && finalQuantity > lastQuantity)
+        {
+            finalQuantity = FloorToStep(lastQuantity, specification.QuantityStep);
+            reduced = true;
+            reductions.Add("anti-martingale.last-losing-trade-quantity");
         }
 
         if (finalQuantity < specification.MinimumQuantity)

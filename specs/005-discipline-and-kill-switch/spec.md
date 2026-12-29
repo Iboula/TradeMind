@@ -27,6 +27,7 @@ Règles d'Ibrahima : « Ne jamais utiliser de martingale », « Ne jamais multip
 - Position déjà ouverte sur l'instrument : `PositionAlreadyOpen` (ni moyenne à la baisse, ni pyramide).
 - Pertes consécutives au seuil : `ConsecutiveLossLimitReached`, reprise le jour de trading suivant.
 - Après une perte, le budget du trade suivant est plafonné au risque du trade perdant (contrainte `anti-martingale.last-losing-trade-risk`). Un gain lève le plafond ; le budget normal (1 %) s'applique toujours.
+  - **Révision du 29 décembre 2026 (choix d'Ibrahima) :** le plafond porte sur le lot, plus sur le montant. Après une perte, le lot du trade suivant ne dépasse pas celui du trade perdant (`anti-martingale.last-losing-trade-quantity`) ; le 1 % par trade borne toujours le risque.
 - `RiskProfile.FromCapital` active les trois règles : 1 position par instrument, pause après 3 pertes de suite, pas de hausse du risque après une perte.
 
 ## Scénarios d'acceptation

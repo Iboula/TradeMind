@@ -23,8 +23,8 @@ public sealed class TradingDisciplineTests
         int openPositions = 0,
         int consecutiveLosses = 0,
         bool lastWasLoss = false,
-        decimal? lastRisk = null) =>
-        new(RiskTestData.Instrument, openPositions, consecutiveLosses, lastWasLoss, lastRisk is { } value ? new Money(value, Usd) : null);
+        decimal? lastQuantity = null) =>
+        new(RiskTestData.Instrument, openPositions, consecutiveLosses, lastWasLoss, lastQuantity);
 
     private static Task<RiskAssessmentResult> Assess(RiskProfile profile, TradingHistoryContext? history) =>
         RiskTestData.Engine().AssessAsync(
@@ -94,21 +94,21 @@ public sealed class TradingDisciplineTests
     }
 
     [Fact]
-    public async Task After_a_loss_the_next_trade_never_risks_more_than_the_losing_one()
+    public async Task After_a_loss_the_next_trade_never_uses_a_larger_quantity()
     {
-        // Budget would be 100 USD; the last losing trade risked 50 USD, so the next one is capped at 50.
-        var result = await Assess(DisciplinedProfile(), History(consecutiveLosses: 1, lastWasLoss: true, lastRisk: 50));
+        // Budget would allow 0.1 lot; the last losing trade used 0.05 lot, so the next one is capped at 0.05.
+        var result = await Assess(DisciplinedProfile(), History(consecutiveLosses: 1, lastWasLoss: true, lastQuantity: 0.05m));
 
         Assert.Equal(0.05m, result.PositionSize!.FinalQuantity);
-        Assert.True(result.PositionSize.ActualRisk.Amount <= 50m);
-        Assert.Contains(result.Constraints, c => c.Source == "anti-martingale.last-losing-trade-risk");
+        Assert.True(result.PositionSize.Reduced);
+        Assert.Contains("anti-martingale.last-losing-trade-quantity", result.PositionSize.ReductionReasons);
     }
 
     [Fact]
-    public async Task A_larger_previous_loss_never_raises_the_budget()
+    public async Task A_larger_previous_quantity_never_raises_the_budget()
     {
-        // The losing trade risked 150 USD; the normal 1% budget (100 USD) still applies.
-        var result = await Assess(DisciplinedProfile(), History(consecutiveLosses: 1, lastWasLoss: true, lastRisk: 150));
+        // The losing trade used 0.15 lot; the normal 1% budget (0.1 lot here) still applies.
+        var result = await Assess(DisciplinedProfile(), History(consecutiveLosses: 1, lastWasLoss: true, lastQuantity: 0.15m));
 
         Assert.Equal(0.1m, result.PositionSize!.FinalQuantity);
         Assert.Equal(100m, result.PositionSize.ActualRisk.Amount);
@@ -117,7 +117,7 @@ public sealed class TradingDisciplineTests
     [Fact]
     public async Task A_win_lifts_the_anti_martingale_cap()
     {
-        var result = await Assess(DisciplinedProfile(), History(lastWasLoss: false, lastRisk: 50));
+        var result = await Assess(DisciplinedProfile(), History(lastWasLoss: false, lastQuantity: 0.05m));
 
         Assert.Equal(0.1m, result.PositionSize!.FinalQuantity);
     }

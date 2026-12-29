@@ -11,7 +11,7 @@ These rules are enforced in code and covered by tests. No configuration, agent o
 - **The AI never sends orders.** Agents propose; a deterministic risk engine decides; only the broker module talks to the broker, and only with a stored, single-use risk approval.
 - **Every order has a stop loss**, checked from the API down to the MT5 Expert Advisor ([ADR-0023](docs/adr/ADR-0023-mandatory-stop-loss.md)).
 - **An order can never exceed what the risk engine approved**: quantity, stop, side and instrument are re-checked against the stored approval ([ADR-0024](docs/adr/ADR-0024-order-matches-risk-approval.md)).
-- **No martingale.** One position per instrument, a pause after a losing streak, and after a loss the next trade cannot risk more ([ADR-0027](docs/adr/ADR-0027-trading-discipline-and-order-kill-switch.md)).
+- **No martingale.** One position per instrument, a pause after a losing streak, and after a loss the next trade cannot use a larger quantity ([ADR-0027](docs/adr/ADR-0027-trading-discipline-and-order-kill-switch.md)).
 - **Risk is never raised to reach a broker's minimum volume.** If the capital cannot afford the minimum lot, including spread and commission, the trade is refused ([ADR-0026](docs/adr/ADR-0026-trading-costs-in-risk.md)).
 - **The kill switch stops every new order**, demo and live; an emergency stop needs an audited reactivation.
 - **Secrets never live in the code**: API keys and tokens come from environment variables or a secret store.

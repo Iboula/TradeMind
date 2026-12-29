@@ -21,7 +21,7 @@ Gate G2 requires a statistically significant edge after real costs before any au
 
 ## Consequences
 
-Backtest results are directly comparable with what the live chain would allow. The first run shows that, with 300 EUR and 1% risk, gold signals with ATR-based stops are all refused at the minimum lot, and that half of the BTCUSD refusals come from the post-loss risk cap. Statistical validation (E7) builds on this engine.
+Backtest results are directly comparable with what the live chain would allow. The first run shows that, with 300 EUR and 1% risk, gold signals with ATR-based stops are all refused at the minimum lot. It also showed that capping the risk amount after a loss blocked half of the BTCUSD signals; the operator then chose to cap the quantity instead (ADR-0027 revision), after which the reference breakout made 80 BTCUSD trades with a profit factor of 0.87. Statistical validation (E7) builds on this engine.
 
 ## Rejected alternatives
 
