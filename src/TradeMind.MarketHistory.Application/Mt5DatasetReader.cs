@@ -47,16 +47,21 @@ public static class Mt5DatasetReader
         }
     }
 
-    public static HistoricalBarDataset ReadBars(string manifestPath, Action<MarketDatasetManifest>? beforePayload = null)
+    public static HistoricalBarDataset ReadBars(string manifestPath, Action<MarketDatasetManifest>? beforePayload = null, Action<byte[], byte[]>? captureVerifiedBytes = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
-        var manifest = ReadManifest(File.ReadAllText(manifestPath, Encoding.UTF8));
+        var manifestBytes = File.ReadAllBytes(manifestPath);
+        using var manifestReader = new StreamReader(new MemoryStream(manifestBytes), Encoding.UTF8);
+        var manifest = ReadManifest(manifestReader.ReadToEnd());
         var directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
         ValidateManifest(manifest);
         beforePayload?.Invoke(manifest);
         var dataPath = Path.Combine(directory, manifest.File);
         if (!File.Exists(dataPath)) throw new MarketDatasetException("DATA_FILE_MISSING", $"The data file '{manifest.File}' is missing next to the manifest.");
-        return ReadBars(manifest, File.ReadAllBytes(dataPath));
+        var payload = File.ReadAllBytes(dataPath);
+        var dataset = ReadBars(manifest, payload);
+        captureVerifiedBytes?.Invoke(manifestBytes, payload);
+        return dataset;
     }
 
     public static HistoricalBarDataset ReadBars(MarketDatasetManifest manifest, byte[] data)

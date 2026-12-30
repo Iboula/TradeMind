@@ -20,7 +20,7 @@ internal static class ExperimentCommands
             var expected = command switch
             {
                 "experiment-init" => new[] { "--journal", "--campaign" },
-                "experiment-register" => new[] { "--journal", "--definition" },
+                "experiment-register" => new[] { "--journal", "--definition", "--evidence" },
                 "experiment-status" => new[] { "--journal" },
                 _ => throw new ArgumentException("Unknown experiment command.")
             };
@@ -35,8 +35,10 @@ internal static class ExperimentCommands
                     Console.WriteLine("Future campaign initialized. No market data read.");
                     break;
                 case "experiment-register":
-                    var registered = journal.Register(ExperimentIdentity.Read<ExperimentDefinition>(File.ReadAllText(options["--definition"])));
-                    Console.WriteLine($"Registered {registered.Id}. No market data read.");
+                    var requested = ExperimentIdentity.Read<ExperimentDefinition>(File.ReadAllText(options["--definition"]));
+                    var verified = ResearchEvidenceBundle.Verify(options["--evidence"], requested);
+                    var registered = journal.Register(verified);
+                    Console.WriteLine($"Registered {registered.Id}. Research evidence verified; no protected evaluation.");
                     break;
                 case "experiment-status":
                     Console.WriteLine(ExperimentIdentity.Serialize(journal.Read()));
@@ -44,7 +46,7 @@ internal static class ExperimentCommands
             }
             return 0;
         }
-        catch (Exception exception) when (exception is ArgumentException or IOException or InvalidOperationException or JsonException or FormatException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is ArgumentException or IOException or InvalidOperationException or JsonException or FormatException or UnauthorizedAccessException or InvalidDataException or TradeMind.MarketHistory.Domain.MarketDatasetException)
         {
             Console.Error.WriteLine($"EXPERIMENT REFUSED: {exception.Message}");
             return 1;

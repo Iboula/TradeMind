@@ -9,9 +9,12 @@ public static class ResearchDataBoundary
     public const string ReservedFromDay = "2026-09-01";
     public static readonly long ReservedFrom = new DateTimeOffset(2026, 9, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
 
-    public static HistoricalBarDataset ReadBars(string manifestPath)
+    public static HistoricalBarDataset ReadBars(string manifestPath, Action<byte[], byte[]>? captureVerifiedBytes = null) =>
+        ValidateRows(Mt5DatasetReader.ReadBars(manifestPath, ValidateManifest, captureVerifiedBytes));
+
+    public static HistoricalBarDataset ValidateRows(HistoricalBarDataset dataset)
     {
-        var dataset = Mt5DatasetReader.ReadBars(manifestPath, ValidateManifest);
+        ValidateManifest(dataset.Manifest);
         // Metadata alone is not proof. Reject inconsistent payloads before providing any bar to a strategy.
         if (dataset.Bars.Any(bar => bar.Time < dataset.Manifest.RequestedFrom.ToUnixTimeSeconds()
             || bar.Time >= dataset.Manifest.RequestedTo.ToUnixTimeSeconds()))
