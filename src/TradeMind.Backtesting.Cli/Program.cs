@@ -64,7 +64,9 @@ public static class Program
             }
 
             // Reserved final period (spec 011): only the holdout command may read it.
-            var holdoutFrom = ServerDay(options.GetValueOrDefault("holdout-from", DefaultHoldoutFrom));
+            if (options.TryGetValue("holdout-from", out var requestedHoldout) && requestedHoldout != DefaultHoldoutFrom)
+                throw new ArgumentException($"The reserved period starts on {DefaultHoldoutFrom}; its boundary cannot be overridden.");
+            var holdoutFrom = ServerDay(DefaultHoldoutFrom);
             var reserved = dataset.Bars.Count(bar => bar.Time >= holdoutFrom);
             if (plan is not null) reserved = 0;
             else dataset = dataset with { Bars = command == "holdout" ? dataset.Bars.Where(bar => bar.Time >= holdoutFrom).ToArray() : dataset.Bars.Where(bar => bar.Time < holdoutFrom).ToArray() };
@@ -161,7 +163,7 @@ public static class Program
                     HoldoutLedger.Append(ledgerPath, new HoldoutEntry(
                         DateTimeOffset.UtcNow, dataset.Manifest.Instrument, strategyName, label, clock.ToUtc(dataset.Bars[0].Time), trial, significance,
                         report.Verdict, report.OutOfSample.Trades, report.OutOfSample.AverageR, report.OutOfSample.NetProfit, report.Benchmark.PValueAverageR));
-                    Console.WriteLine($"  Reserved-period trial {trial} on {dataset.Manifest.Instrument}: threshold p < {significance}; recorded in {ledgerPath}.");
+                    Console.WriteLine($"  Global reserved-period trial {trial} on {dataset.Manifest.Instrument}: threshold p < {significance}; recorded in {ledgerPath}.");
                 }
                 else if (command == "forward")
                 {
@@ -341,7 +343,7 @@ public static class Program
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
             robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
             holdout: one frozen --variant on the reserved period (from --holdout-from, default 2026-09-01), recorded in
-            --ledger after a passed --robustness-report; trial n must reach p < 0.05/n. Every other command leaves the reserved period out.
+            --ledger after a passed --robustness-report; global trial n must reach p < 0.05/(n*(n+1)). The fixed reserved boundary cannot be overridden. Other research commands exclude it.
             forward: one --variant registered in --plan <forward-plan.json>, on bars from the plan's start only (spec 016);
             the verdict counts once the plan's trade count or decision date is reached (exit 9 while in progress). No order is sent.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.

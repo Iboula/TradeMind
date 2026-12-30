@@ -13,8 +13,16 @@ public enum TradeSide
 /// <param name="MaxHoldingSeconds">Optional time exit: the position closes at the open of the first M1 bar at or after entry + this many seconds.</param>
 public sealed record StrategySignal(TradeSide Side, long StopPoints, long TargetPoints, string Reason, long? MaxHoldingSeconds = null)
 {
+    /// <summary>Optional fixed bid-chart stop in points. For a short it is translated to an ask trigger using the entry spread.</summary>
+    public long? AbsoluteStopPrice { get; init; }
+
+    /// <summary>Optional fixed bid-chart target in points, following the same convention as the stop.</summary>
+    public long? AbsoluteTargetPrice { get; init; }
+
     public void Validate()
     {
+        if (AbsoluteStopPrice is <= 0) throw new ArgumentOutOfRangeException(nameof(AbsoluteStopPrice));
+        if (AbsoluteTargetPrice is <= 0) throw new ArgumentOutOfRangeException(nameof(AbsoluteTargetPrice));
         if (MaxHoldingSeconds is <= 0) throw new ArgumentOutOfRangeException(nameof(MaxHoldingSeconds), "The holding time must be positive.");
         if (StopPoints <= 0) throw new ArgumentOutOfRangeException(nameof(StopPoints), "The stop distance must be positive.");
         if (TargetPoints <= 0) throw new ArgumentOutOfRangeException(nameof(TargetPoints), "The target distance must be positive.");

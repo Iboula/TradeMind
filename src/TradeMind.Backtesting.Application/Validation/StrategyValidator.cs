@@ -205,7 +205,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
         {
             if (statistics.NetProfit <= 0) reasons.Add($"Out of sample the net result is {statistics.NetProfit} {runs[0].Currency} after costs.");
             if (interval.Lower95 <= 0) reasons.Add($"The 95% interval of the expectancy is [{interval.Lower95}R; {interval.Upper95}R]; it includes zero or less.");
-            if (benchmark.PValueAverageR >= validation.Significance) reasons.Add($"Random entries do as well in {benchmark.PValueAverageR:P1} of the runs (needs below {validation.Significance:P2}{(validation.Trials > 1 ? $", 5% shared by {validation.Trials} trials" : "")}).");
+            if (benchmark.PValueAverageR >= validation.Significance) reasons.Add($"Random entries do as well in {benchmark.PValueAverageR:P1} of the runs (needs below {validation.Significance:P2}{(validation.Trials > 1 ? $", global alpha spending, trial {validation.Trials}" : "")}).");
             verdict = reasons.Count == 0 ? ValidationVerdict.Edge : ValidationVerdict.NoEdge;
             if (verdict == ValidationVerdict.Edge) reasons.Add("Profitable out of sample, expectancy above zero with 95% confidence, and better than random entries.");
         }
@@ -274,6 +274,6 @@ public sealed class StrategyValidator(BacktestEngine engine)
         // One-sided p-values with the +1 correction: share of random runs at least as good as the strategy.
         var netP = (decimal)(runs.Count(item => item.Net >= strategy.NetProfit) + 1) / (validation.RandomRuns + 1);
         var rP = (decimal)(runs.Count(item => item.AverageR >= strategy.AverageR) + 1) / (validation.RandomRuns + 1);
-        return new RandomBenchmark(validation.RandomRuns, Math.Round(probability, 4), Median(runs.Select(item => item.Net)), Median(runs.Select(item => item.AverageR)), Math.Round(netP, 4), Math.Round(rP, 4));
+        return new RandomBenchmark(validation.RandomRuns, Math.Round(probability, 4), Median(runs.Select(item => item.Net)), Median(runs.Select(item => item.AverageR)), netP, rP);
     }
 }

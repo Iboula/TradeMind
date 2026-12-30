@@ -134,6 +134,8 @@ public sealed class ExternalDataTests
         Assert.Equal(TradeSide.Short, unconfirmed!.Side);
         Assert.Equal(100300 - 99850, unconfirmed.StopPoints);
         Assert.Equal(2 * (100300 - 99850), unconfirmed.TargetPoints);
+        Assert.Equal(100300L, unconfirmed.AbsoluteStopPrice);
+        Assert.Equal(98950L, unconfirmed.AbsoluteTargetPrice);
         Assert.Null(confirmed); // both markets made the new high: no divergence
         Assert.Null(missingReference);
     }
@@ -170,5 +172,7 @@ public sealed class ExternalDataTests
         Assert.Equal(TradeSide.Short, signal!.Side);
         Assert.InRange(signal.StopPoints, 70, 90); // behind the sweep high (price + 60) from price - 10, plus 0.1 ATR
         Assert.Equal(290, signal.TargetPoints);   // opposite liquidity: the Asian low
+        Assert.Equal(price - 10 + signal.StopPoints, signal.AbsoluteStopPrice);
+        Assert.Equal(price - 300, signal.AbsoluteTargetPrice);
     }
 }

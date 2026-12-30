@@ -50,6 +50,53 @@ public sealed class BacktestEngineTests
         Assert.Equal(-1m, Math.Round(trade.RMultiple, 2));
     }
 
+    [Theory]
+    [InlineData(TradeSide.Long, 99900, 100200, 100050, 99900, 100200)]
+    [InlineData(TradeSide.Short, 100100, 99800, 99950, 100110, 99810)]
+    public async Task StructuralLevelsAreNotMovedWhenTheNextOpenChanges(
+        TradeSide side, long stop, long target, long entry, long expectedStop, long expectedTarget)
+    {
+        var bars = Flat(10);
+        bars[3] = bars[3] with { Open = entry, High = entry + 1, Low = entry - 1, Close = entry };
+        var signal = new StrategySignal(side, 100, 200, "structural")
+        {
+            AbsoluteStopPrice = stop,
+            AbsoluteTargetPrice = target
+        };
+
+        var trade = Assert.Single((await RunAsync(bars, new ScriptedStrategy((3, signal)))).Trades);
+
+        Assert.Equal(expectedStop, trade.StopPrice);
+        Assert.Equal(expectedTarget, trade.TargetPrice);
+        Assert.Equal(0.62m, trade.Quantity); // 150 chart points + 10 spread; floor(100 / 160) to 0.01.
+    }
+
+    [Fact]
+    public async Task AStructuralSignalIsRejectedWhenTheNextOpenCrossesItsStop()
+    {
+        var bars = Flat(10);
+        bars[3] = bars[3] with { Open = 99800, High = 99801, Low = 99799, Close = 99800 };
+        var signal = Long100 with { AbsoluteStopPrice = 99900, AbsoluteTargetPrice = 100200 };
+
+        var result = await RunAsync(bars, new ScriptedStrategy((3, signal)));
+
+        Assert.Empty(result.Trades);
+        Assert.Equal("INVALID_LEVELS", Assert.Single(result.Rejections).Code);
+    }
+
+    [Fact]
+    public async Task TheEntrySpreadUsedForExecutionAlsoDeterminesSizing()
+    {
+        var bars = Flat(10);
+        bars[3] = bars[3] with { Spread = 100, Low = 99900 };
+
+        var trade = Assert.Single((await RunAsync(bars, new ScriptedStrategy((3, Long100)))).Trades);
+
+        Assert.Equal(0.50m, trade.Quantity);
+        Assert.Equal(100m, trade.RiskAtEntry);
+        Assert.Equal(-100m, trade.NetProfit);
+    }
+
     [Fact]
     public async Task AStopGappedThroughFillsAtTheOpen()
     {

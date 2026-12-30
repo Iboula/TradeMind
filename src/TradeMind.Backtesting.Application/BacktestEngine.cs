@@ -150,11 +150,14 @@ public sealed class BacktestEngine
             var open = bar.Open;
             var isLong = signal.Side == TradeSide.Long;
             var entryChart = open;
-            var stopChart = isLong ? open - signal.StopPoints : open + signal.StopPoints;
-            var targetChart = isLong ? open + signal.TargetPoints : open - signal.TargetPoints;
-            if (stopChart <= 0 || targetChart <= 0)
+            var spread = SpreadAt(bar);
+            var stopChart = signal.AbsoluteStopPrice ?? (isLong ? open - signal.StopPoints : open + signal.StopPoints);
+            var targetChart = signal.AbsoluteTargetPrice ?? (isLong ? open + signal.TargetPoints : open - signal.TargetPoints);
+            // Never relocate a structural level after a gap. Reject a setup that no longer brackets the entry.
+            if (stopChart <= 0 || targetChart <= 0 ||
+                (isLong ? stopChart >= open || targetChart <= open : stopChart <= open || targetChart >= open))
             {
-                Reject(bar, signal.Side, "INVALID_LEVELS", "The stop or the target would be at or below zero.");
+                Reject(bar, signal.Side, "INVALID_LEVELS", "The stop and target must be positive and bracket the entry chart price.");
                 return;
             }
 
@@ -166,7 +169,13 @@ public sealed class BacktestEngine
             var drawdown = Math.Max(0, peak - Equity);
             var account = new AccountRiskContext(
                 Money(Equity), Money(Equity), Money(Math.Max(0, -dayResult)), Money(Math.Max(0, -weekResult)), Money(drawdown), Money(0), Money(0));
-            var request = new RiskAssessmentRequest(RiskAssessmentId.New(), proposal, settings.RiskProfile, account, settings.Instrument)
+            // Size against the same spread and commission that the simulator uses at entry.
+            var spec = settings.Instrument;
+            var entryInstrument = new InstrumentRiskSpecification(
+                spec.Instrument, spec.QuoteCurrency, spec.TickSize, spec.TickValue,
+                spec.QuantityStep, spec.MinimumQuantity, spec.MaximumQuantity, spec.ExposurePerQuantity,
+                new InstrumentTradingCosts(spread * settings.Point / spec.TickSize, Money(settings.Costs.RoundTripCommissionPerLot)));
+            var request = new RiskAssessmentRequest(RiskAssessmentId.New(), proposal, settings.RiskProfile, account, entryInstrument)
             {
                 TradingHistory = new TradingHistoryContext(
                     settings.Instrument.Instrument, 0, consecutiveLossesToday,
@@ -180,13 +189,12 @@ public sealed class BacktestEngine
                 return;
             }
 
-            var spread = SpreadAt(bar);
             position = new OpenPosition(
                 signal, decisionTime, bar.Time, size.FinalQuantity, size.ActualRisk.Amount,
                 EntryFill: isLong ? open + spread : open,
                 EntrySpread: spread,
-                StopLevel: isLong ? stopChart : open + spread + signal.StopPoints,
-                TargetLevel: isLong ? targetChart : open + spread - signal.TargetPoints);
+                StopLevel: isLong ? stopChart : stopChart + spread,
+                TargetLevel: isLong ? targetChart : targetChart + spread);
         }
 
         public void ProcessExits(HistoricalBar bar)
@@ -317,6 +325,8 @@ public sealed class BacktestEngine
             [
                 "Decisions use completed bars only; orders fill at the open of the next bar.",
                 "Bars are bid prices; longs buy at the ask and sell at the bid, shorts the reverse.",
+                "Absolute bid-chart levels are preserved at entry; short triggers convert them to ask using the entry spread. Later spread changes can affect triggering.",
+                "Position sizing uses the simulated entry spread and round-trip commission; gaps can still exceed the planned risk.",
                 $"Spread: the larger of the bar spread and {costs.SpreadPoints} points; commission {costs.RoundTripCommissionPerLot} per lot round trip.",
                 $"Swap per night: long {costs.SwapLongPointsPerNight}, short {costs.SwapShortPointsPerNight} points per lot, triple on {costs.TripleSwapDay}; charged at the server day change.",
                 "When a bar touches both the stop and the target, the stop is assumed first.",
