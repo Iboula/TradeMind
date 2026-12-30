@@ -2,6 +2,8 @@
 
 ## Status
 
+The sequential significance formula below is superseded by ADR-0035 (proposed in spec 019). Historical decisions are retained for audit.
+
 Proposed for TradeMind AI Lab, spec 011 (research protocol awaiting Ibrahima's review).
 
 ## Context

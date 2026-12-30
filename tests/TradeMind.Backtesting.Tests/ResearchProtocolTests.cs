@@ -15,19 +15,41 @@ public sealed class ResearchProtocolTests
     [Fact]
     public void EachUseOfTheReservedPeriodTightensTheThresholdAndAVariantGetsOnlyOneTry()
     {
-        var entries = new[] { Entry("BTCUSD", "rsi2-pullback", "a"), Entry("BTCUSD", "rsi2-pullback", "b"), Entry("XAUUSD", "rsi2-pullback", "a") };
+        var entries = new[]
+        {
+            Entry("BTCUSD", "rsi2-pullback", "a") with { Trial = 1, Significance = 0.05m / 2 },
+            Entry("BTCUSD", "rsi2-pullback", "b") with { Trial = 2, Significance = 0.05m / 6 },
+            Entry("XAUUSD", "rsi2-pullback", "a") with { Trial = 3, Significance = 0.05m / 12 }
+        };
 
         var (trial, significance) = HoldoutLedger.Next(entries, "BTCUSD", "squeeze-breakout", "c");
 
-        Assert.Equal(3, trial);
-        Assert.Equal(0.016667m, significance);
-        Assert.Equal(600, HoldoutLedger.RandomRunsFor(significance));
+        Assert.Equal(4, trial);
+        Assert.Equal(0.0025m, significance);
+        Assert.Equal(4000, HoldoutLedger.RandomRunsFor(significance));
         Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next(entries, "BTCUSD", "rsi2-pullback", "a"));
-        Assert.Equal((1, 0.05m), HoldoutLedger.Next([], "BTCUSD", "squeeze-breakout", "a"));
+        Assert.Equal((1, 0.025m), HoldoutLedger.Next([], "BTCUSD", "squeeze-breakout", "a"));
         Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next([], "NAS100", "rsi2-calm", "ratio<1, rsi=10, target=1.5R"));
-        Assert.Equal((1, 0.05m), HoldoutLedger.Next([], "NAS100", "rsi2-pullback", "rsi=10, stop=1.5xATR, target=2R"));
+        Assert.Equal((1, 0.025m), HoldoutLedger.Next([], "NAS100", "rsi2-pullback", "rsi=10, stop=1.5xATR, target=2R"));
         // Families that already saw September to December 2026 in spec 010 are refused.
         Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next([], "BTCUSD", "donchian", "a"));
+    }
+
+    [Fact]
+    public void GlobalAlphaSpendingRemainsBelowFivePercentAcrossInstruments()
+    {
+        var entries = new List<HoldoutEntry>();
+        for (var index = 0; index < 100; index++)
+        {
+            var instrument = index % 2 == 0 ? "BTCUSD" : "XAUUSD";
+            var variant = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var (trial, alpha) = HoldoutLedger.Next(entries, instrument, "squeeze-breakout", variant);
+            entries.Add(Entry(instrument, "squeeze-breakout", variant) with { Trial = trial, Significance = alpha });
+        }
+
+        Assert.True(entries.Sum(entry => entry.Significance) < HoldoutLedger.FamilyErrorRate);
+        Assert.Throws<InvalidOperationException>(() => HoldoutLedger.Next(
+            [Entry("BTCUSD", "rsi2-pullback", "legacy")], "XAUUSD", "squeeze-breakout", "new"));
     }
 
     [Fact]

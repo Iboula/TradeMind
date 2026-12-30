@@ -289,13 +289,21 @@ public sealed class SmtDivergenceStrategy(IReadOnlyList<HistoricalBar> reference
         if (sweepHigh > priorHigh && !refMadeHigh && current.Close < priorHigh && current.Close < previous.Low)
         {
             var stop = sweepHigh - current.Close + buffer;
-            return stop > 0 ? new StrategySignal(TradeSide.Short, stop, (long)Math.Ceiling(stop * targetR), "bearish SMT: high swept without the reference, then rejected") : null;
+            return stop > 0 ? new StrategySignal(TradeSide.Short, stop, (long)Math.Ceiling(stop * targetR), "bearish SMT: high swept without the reference, then rejected")
+            {
+                AbsoluteStopPrice = sweepHigh + buffer,
+                AbsoluteTargetPrice = current.Close - (long)Math.Ceiling(stop * targetR)
+            } : null;
         }
 
         if (sweepLow < priorLow && !refMadeLow && current.Close > priorLow && current.Close > previous.High)
         {
             var stop = current.Close - sweepLow + buffer;
-            return stop > 0 ? new StrategySignal(TradeSide.Long, stop, (long)Math.Ceiling(stop * targetR), "bullish SMT: low swept without the reference, then rejected") : null;
+            return stop > 0 ? new StrategySignal(TradeSide.Long, stop, (long)Math.Ceiling(stop * targetR), "bullish SMT: low swept without the reference, then rejected")
+            {
+                AbsoluteStopPrice = sweepLow - buffer,
+                AbsoluteTargetPrice = current.Close + (long)Math.Ceiling(stop * targetR)
+            } : null;
         }
 
         return null;
@@ -475,7 +483,11 @@ public sealed class IctLiquiditySweepStrategy(decimal displacementAtr = 1m, int 
                     var reward = fixedTargetR is { } r ? (long)Math.Ceiling(stop * r) : C(bar) - target;
                     if (stop <= 0 || reward < stop) return null;
                     return new StrategySignal(selling ? TradeSide.Short : TradeSide.Long, stop, reward,
-                        selling ? "liquidity taken above, bank injection down, retracement into the order block" : "liquidity taken below, bank injection up, retracement into the order block");
+                        selling ? "liquidity taken above, bank injection down, retracement into the order block" : "liquidity taken below, bank injection up, retracement into the order block")
+                    {
+                        AbsoluteStopPrice = selling ? extreme + buffer : -extreme - buffer,
+                        AbsoluteTargetPrice = selling ? C(bar) - reward : -C(bar) + reward
+                    };
             }
         }
     }

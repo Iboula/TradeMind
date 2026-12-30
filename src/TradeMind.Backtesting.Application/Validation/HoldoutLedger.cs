@@ -6,8 +6,8 @@ namespace TradeMind.Backtesting.Application.Validation;
 
 /// <summary>
 /// Append-only record of every test on the reserved final period (spec 011). The more candidates are
-/// tried there, the more likely one passes by luck, so the 5% error budget is shared: trial n must beat
-/// random entries with p below 0.05 / n (Bonferroni). A variant can use the reserved period only once.
+/// tried there, the more likely one passes by luck. Allocate the global 5% budget across all instruments
+/// using alpha_n = 0.05 / (n * (n + 1)); the infinite sum is 0.05. A variant can use the reserved period only once.
 /// </summary>
 public static class HoldoutLedger
 {
@@ -47,9 +47,20 @@ public static class HoldoutLedger
             throw new InvalidOperationException($"{strategy} on {instrument} already read the reserved period by mistake on 2026-12-29 (spec 016); it is not new for it.");
         if (entries.Any(entry => entry.Instrument == instrument && entry.Strategy == strategy && entry.Variant == variant))
             throw new InvalidOperationException($"{strategy} ({variant}) on {instrument} has already used the reserved period; it cannot be tested there again.");
-        var trial = entries.Count(entry => entry.Instrument == instrument) + 1;
-        return (trial, Math.Round(FamilyErrorRate / trial, 6));
+        // Legacy or inconsistent ledgers cannot be silently reset or reinterpreted under the new policy.
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var number = index + 1;
+            var entry = entries[index];
+            if (entry.Trial != number || entry.Significance <= 0 || entry.Significance > Allocation(number))
+                throw new InvalidOperationException("The ledger contains a trial outside the global alpha-spending policy. Preserve it and register a new independent holdout before further testing.");
+        }
+
+        var trial = checked(entries.Count + 1);
+        return (trial, Allocation(trial));
     }
+
+    private static decimal Allocation(int trial) => FamilyErrorRate / ((decimal)trial * (trial + 1m));
 
     /// <summary>Enough random runs for the smallest achievable p-value to be well below the threshold.</summary>
     public static int RandomRunsFor(decimal significance) => Math.Max(200, (int)Math.Ceiling(10m / significance));
