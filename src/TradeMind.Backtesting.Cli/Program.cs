@@ -253,7 +253,14 @@ public static class Program
         var ci = report.OutOfSampleExpectancyR;
         var b = report.Benchmark;
         Console.WriteLine($"  Out of sample ({report.SelectedVariant}): {o.Trades} trades, net {o.NetProfit} {currency}, win rate {o.WinRate}%, max drawdown {o.MaximumDrawdownPercent}%.");
-        Console.WriteLine($"  Expectancy {ci.Mean}R, 95% interval [{ci.Lower95}R; {ci.Upper95}R].");
+        Console.WriteLine($"  Expectancy {ci.Mean:0.####}R, 95% interval [{ci.Lower95:0.####}R; {ci.Upper95:0.####}R].");
+        if (report.TemporalBootstrap is { } temporal)
+            Console.WriteLine($"  Temporal bootstrap: {temporal.ActiveBlocks} active {temporal.BlockDays}-day blocks.");
+        if (report.MatchedDirection is { } matched)
+        {
+            Console.WriteLine($"  Matched direction (conditional diagnostic): {matched.Opportunities} opportunities, {matched.RunsWithTrades}/{matched.Runs} runs with trades, median trades {matched.MedianTrades}, median net {matched.MedianNetProfit} {currency}, median mean R {matched.MedianAverageR:0.####}, fraction as good or better {matched.FractionAsGoodOrBetterR:P1} (not a p-value).");
+            Console.WriteLine($"  Inverted direction: {matched.InvertedTrades} trades, net {matched.InvertedNetProfit} {currency}, mean R {matched.InvertedAverageR:0.####}.");
+        }
         Console.WriteLine($"  Random entries ({b.Runs} runs, same frequency): median {b.MedianAverageR}R and {b.MedianNetProfit} {currency}; as good or better in {b.PValueAverageR:P1} of runs.");
         foreach (var fold in report.Folds ?? [])
             Console.WriteLine($"    test {fold.TestPeriod}: {fold.SelectedVariant,-36} train {fold.TrainAverageR,7}R  test {fold.TestTrades,4} trades {fold.TestAverageR,7}R {fold.TestNetProfit,8} {currency}");

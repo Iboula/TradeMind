@@ -98,6 +98,7 @@ public sealed class BacktestEngine
     {
         private readonly List<BacktestTrade> trades = [];
         private readonly List<RejectedSignal> rejections = [];
+        private readonly List<BacktestOpportunity> opportunities = [];
         private readonly List<EquityPoint> equity = [];
         private readonly decimal startingCapital = settings.StartingCapital > 0 ? settings.StartingCapital : throw new ArgumentOutOfRangeException(nameof(settings), "The starting capital must be positive.");
         private readonly CurrencyCode currency = settings.Instrument.TickValue.Currency;
@@ -160,6 +161,10 @@ public sealed class BacktestEngine
                 Reject(bar, signal.Side, "INVALID_LEVELS", "The stop and target must be positive and bracket the entry chart price.");
                 return;
             }
+
+            // Capture geometry as actually resolved at the prospective fill, before any capital/risk rejection.
+            opportunities.Add(new BacktestOpportunity(decisionTime, bar.Time, signal.Side,
+                Math.Abs(open - stopChart), Math.Abs(targetChart - open), signal.MaxHoldingSeconds));
 
             var proposal = new TradeProposal(
                 Guid.NewGuid(), TradeProposalSource.Strategy, Guid.NewGuid(), settings.Instrument.Instrument, Timeframe.Parse(timeframe),
@@ -338,7 +343,10 @@ public sealed class BacktestEngine
             return new BacktestResult(
                 strategyName, dataset.Manifest.Instrument, currency.Value, $"{runSettings.DecisionTimeframeSeconds / 60}m",
                 runSettings.Clock.ToUtc(dataset.Bars[0].Time), runSettings.Clock.ToUtc(dataset.Bars[^1].Time),
-                trades, rejections, equity, statistics, assumptions);
+                trades, rejections, equity, statistics, assumptions)
+            {
+                Opportunities = opportunities.ToArray()
+            };
         }
     }
 

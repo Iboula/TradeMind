@@ -37,6 +37,45 @@ public sealed class StrategyValidatorTests
     }
 
     [Fact]
+    public async Task TemporalBootstrapResamplesWholeBlocksAndWeightsByTradeCount()
+    {
+        var bars = Flat(20);
+        var trade = Assert.Single((await RunAsync(bars, new ScriptedStrategy((3, new StrategySignal(TradeSide.Long, 100, 200, "seed"))))).Trades);
+        var trades = new[]
+        {
+            trade with { EntryTime = 86400, RMultiple = 1m },
+            trade with { EntryTime = 86401, RMultiple = 1m },
+            trade with { EntryTime = 86402, RMultiple = 1m },
+            trade with { EntryTime = 2 * 86400, RMultiple = -1m }
+        };
+
+        var report = StrategyValidator.BlockBootstrap(trades, 1, 2_000, 123);
+
+        Assert.Equal(2, report.ActiveBlocks);
+        Assert.Equal(0.5m, report.Interval.Mean);
+        Assert.Equal(-1m, report.Interval.Lower95);
+        Assert.Equal(1m, report.Interval.Upper95);
+        Assert.Equal(report, StrategyValidator.BlockBootstrap(trades, 1, 2_000, 123));
+    }
+
+    [Fact]
+    public async Task APositiveResultWithTooFewTemporalBlocksIsInconclusive()
+    {
+        var variant = new StrategyVariant("always long", _ => new AlwaysStrategy(TradeSide.Long));
+        var report = await new StrategyValidator(new BacktestEngine())
+            .ConfirmAsync(Dataset(Trend(2000, turnAt: 2000)), "always", variant, Settings(), Fast, CancellationToken.None);
+
+        Assert.True(report.OutOfSample.NetProfit > 0);
+        Assert.True(report.OutOfSample.Trades >= Fast.MinimumTrades);
+        Assert.NotNull(report.TemporalBootstrap);
+        Assert.InRange(report.TemporalBootstrap!.ActiveBlocks, 1, 2);
+        Assert.Equal(ValidationVerdict.Inconclusive, report.Verdict);
+        Assert.NotNull(report.MatchedDirection);
+        Assert.True(report.MatchedDirection!.Opportunities >= report.OutOfSample.Trades);
+        Assert.Equal(Fast.RandomRuns, report.MatchedDirection.Runs);
+    }
+
+    [Fact]
     public async Task WithoutEnoughTradesTheVerdictIsInconclusive()
     {
         var variants = new[] { new StrategyVariant("never trades", _ => new ScriptedStrategy()) };

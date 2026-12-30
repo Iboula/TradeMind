@@ -94,6 +94,9 @@ public sealed record BacktestStatistics(
     int RejectedSignals,
     int SignalsSkippedAfterGap);
 
+/// <summary>A valid chart-level opportunity before position sizing, conditional on the original run being flat.</summary>
+public sealed record BacktestOpportunity(long DecisionTime, long ExecutionTime, TradeSide Side, long StopPoints, long TargetPoints, long? MaxHoldingSeconds);
+
 public sealed record BacktestResult(
     string Strategy,
     string Instrument,
@@ -105,11 +108,22 @@ public sealed record BacktestResult(
     IReadOnlyList<RejectedSignal> Rejections,
     IReadOnlyList<EquityPoint> Equity,
     BacktestStatistics Statistics,
-    IReadOnlyList<string> Assumptions);
+    IReadOnlyList<string> Assumptions)
+{
+    public IReadOnlyList<BacktestOpportunity> Opportunities { get; init; } = [];
+}
 
 public sealed record ConfidenceInterval(decimal Mean, decimal Lower95, decimal Upper95, decimal ProbabilityMeanAtOrBelowZero);
 
 public sealed record RandomBenchmark(int Runs, decimal Probability, decimal MedianNetProfit, decimal MedianAverageR, decimal PValueNetProfit, decimal PValueAverageR);
+
+/// <summary>Descriptive conditional replay, not a calibrated p-value or a substitute for the holdout protocol.</summary>
+public sealed record MatchedDirectionReport(
+    int Opportunities, int Runs, int RunsWithTrades, decimal MedianTrades,
+    decimal MedianNetProfit, decimal? MedianAverageR, decimal? FractionAsGoodOrBetterR,
+    int InvertedTrades, decimal InvertedNetProfit, decimal? InvertedAverageR);
+
+public sealed record BlockBootstrapReport(int BlockDays, int ActiveBlocks, ConfidenceInterval Interval);
 
 public sealed record VariantResult(string Label, BacktestStatistics InSample);
 
@@ -141,7 +155,11 @@ public sealed record ValidationReport(
     IReadOnlyList<string> Reasons,
     IReadOnlyList<WalkForwardFold>? Folds = null,
     int Trials = 1,
-    decimal Significance = 0.05m);
+    decimal Significance = 0.05m)
+{
+    public BlockBootstrapReport? TemporalBootstrap { get; init; }
+    public MatchedDirectionReport? MatchedDirection { get; init; }
+}
 
 public sealed record WalkForwardFold(string TestPeriod, DateTimeOffset TrainFromUtc, DateTimeOffset TestFromUtc, DateTimeOffset TestToUtc, string SelectedVariant, decimal TrainAverageR, int TestTrades, decimal TestNetProfit, decimal TestAverageR);
 
