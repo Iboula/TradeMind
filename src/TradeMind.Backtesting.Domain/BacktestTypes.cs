@@ -92,7 +92,12 @@ public sealed record BacktestStatistics(
     decimal ReturnPercent,
     int Signals,
     int RejectedSignals,
-    int SignalsSkippedAfterGap);
+    int SignalsSkippedAfterGap)
+{
+    /// <summary>Drawdown including open P/L at observed bar closes, not intrabar extremes.</summary>
+    public decimal MarkToMarketDrawdown { get; init; }
+    public decimal MarkToMarketDrawdownPercent { get; init; }
+}
 
 /// <summary>A valid chart-level opportunity before position sizing, conditional on the original run being flat.</summary>
 public sealed record BacktestOpportunity(long DecisionTime, long ExecutionTime, TradeSide Side, long StopPoints, long TargetPoints, long? MaxHoldingSeconds);
@@ -139,6 +144,14 @@ public enum ValidationVerdict
     Inconclusive
 }
 
+public static class CapitalReplayMode
+{
+    public const string Continuous = "continuous";
+    public const string IndependentMonthly = "independent-monthly";
+    public const string IndependentWalkForward = "independent-walk-forward";
+    public const string Unspecified = "unspecified-legacy";
+}
+
 public sealed record ValidationReport(
     string Strategy,
     string Instrument,
@@ -157,6 +170,7 @@ public sealed record ValidationReport(
     int Trials = 1,
     decimal Significance = 0.05m)
 {
+    public string CapitalMode { get; init; } = CapitalReplayMode.Unspecified;
     public BlockBootstrapReport? TemporalBootstrap { get; init; }
     public MatchedDirectionReport? MatchedDirection { get; init; }
 }
@@ -181,4 +195,7 @@ public sealed record HoldoutEntry(
 public sealed record RobustnessCase(string Name, BacktestStatistics Statistics, bool Passed);
 
 /// <summary>Stress tests of one frozen variant (spec 013). It passes only if every case stays profitable.</summary>
-public sealed record RobustnessReport(string Strategy, string Variant, string Instrument, DateTimeOffset FromUtc, DateTimeOffset ToUtc, IReadOnlyList<RobustnessCase> Cases, bool Passed);
+public sealed record RobustnessReport(string Strategy, string Variant, string Instrument, DateTimeOffset FromUtc, DateTimeOffset ToUtc, IReadOnlyList<RobustnessCase> Cases, bool Passed)
+{
+    public string CapitalMode { get; init; } = CapitalReplayMode.Unspecified;
+}

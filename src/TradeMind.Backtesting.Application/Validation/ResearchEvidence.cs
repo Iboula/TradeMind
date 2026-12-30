@@ -17,12 +17,13 @@ public sealed record ResearchExecutionEvidence(
     {
         ArgumentNullException.ThrowIfNull(report);
         if (!string.Equals(report.Instrument, Instrument, StringComparison.OrdinalIgnoreCase)
-            || report.Strategy != Strategy || report.Variant != Variant || !MonthlyRestart)
+            || report.Strategy != Strategy || report.Variant != Variant || MonthlyRestart || report.CapitalMode != CapitalReplayMode.Continuous)
             throw new InvalidDataException("Robustness report does not match the frozen execution.");
         var expected = new[] { "as tested", "costs doubled", "entry one decision bar later", "settings at 50%", "settings at 150%" };
         if (!report.Passed || report.Cases is null || !report.Cases.Select(item => item.Name).SequenceEqual(expected)
             || report.Cases.Any(item => !item.Passed || item.Statistics.Trades < MinimumTrades
-                || item.Statistics.NetProfit <= 0 || item.Statistics.AverageR <= 0))
+                || item.Statistics.NetProfit <= 0 || item.Statistics.AverageR <= 0
+                || item.Statistics.StartingCapital != Capital || item.Statistics.FinalEquity != Capital + item.Statistics.NetProfit))
             throw new InvalidDataException("All five stress cases must be profitable and meet the registered minimum trade count.");
     }
 }

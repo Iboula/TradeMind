@@ -88,9 +88,11 @@ public sealed class BacktestEngine
             }
 
             run.ProcessExits(bar);
+            run.MeasureMarkToMarket(bar);
         }
 
         run.CloseAtEnd(bars[^1]);
+        run.MeasureMarkToMarket(bars[^1]);
         return run.Result(dataset, settings);
     }
 
@@ -105,6 +107,9 @@ public sealed class BacktestEngine
         private OpenPosition? position;
         private decimal realized;
         private decimal peak;
+        private decimal markPeak = settings.StartingCapital;
+        private decimal markDrawdown;
+        private decimal markDrawdownPercent;
         private long currentDay = long.MinValue;
         private long currentWeek = long.MinValue;
         private decimal dayResult;
@@ -230,6 +235,22 @@ public sealed class BacktestEngine
             }
         }
 
+        public void MeasureMarkToMarket(HistoricalBar bar)
+        {
+            var value = Equity;
+            if (position is { } open)
+            {
+                var points = open.Signal.Side == TradeSide.Long
+                    ? bar.Close - open.EntryFill : open.EntryFill - (bar.Close + SpreadAt(bar));
+                value += Round(points * PointValuePerLot * open.Quantity
+                    - settings.Costs.RoundTripCommissionPerLot * open.Quantity + open.Swap);
+            }
+            markPeak = Math.Max(markPeak, value);
+            var drop = markPeak - value;
+            markDrawdown = Math.Max(markDrawdown, drop);
+            markDrawdownPercent = Math.Max(markDrawdownPercent, drop / markPeak * 100m);
+        }
+
         public void CloseAtEnd(HistoricalBar last)
         {
             if (position is not { } open) return;
@@ -298,11 +319,8 @@ public sealed class BacktestEngine
             {
                 high = Math.Max(high, point.Equity);
                 var drop = high - point.Equity;
-                if (drop > maximumDrawdown)
-                {
-                    maximumDrawdown = drop;
-                    maximumDrawdownPercent = Math.Round(drop / high * 100, 2);
-                }
+                maximumDrawdown = Math.Max(maximumDrawdown, drop);
+                maximumDrawdownPercent = Math.Max(maximumDrawdownPercent, drop / high * 100m);
             }
 
             int streak = 0, worst = 0;
@@ -321,10 +339,14 @@ public sealed class BacktestEngine
                 trades.Count == 0 ? 0 : Math.Round(trades.Average(trade => trade.RMultiple), 3),
                 wins.Length == 0 ? 0 : Round(grossProfit / wins.Length),
                 losses.Length == 0 ? 0 : Round(grossLoss / losses.Length),
-                Round(maximumDrawdown), maximumDrawdownPercent, worst,
+                Round(maximumDrawdown), Math.Round(maximumDrawdownPercent, 2), worst,
                 Round(trades.Sum(trade => trade.SpreadCost)), Round(trades.Sum(trade => trade.Commission)), Round(trades.Sum(trade => trade.Swap)),
                 startingCapital, Round(Equity), Math.Round(realized / startingCapital * 100, 2),
-                Signals, rejections.Count, SkippedAfterGap);
+                Signals, rejections.Count, SkippedAfterGap)
+            {
+                MarkToMarketDrawdown = Round(markDrawdown),
+                MarkToMarketDrawdownPercent = Math.Round(markDrawdownPercent, 2)
+            };
             var costs = runSettings.Costs;
             string[] assumptions =
             [
@@ -337,6 +359,7 @@ public sealed class BacktestEngine
                 "When a bar touches both the stop and the target, the stop is assumed first.",
                 "A stop gapped through fills at the next bar's open.",
                 "No entry on the first bar after a data gap; missing data is never filled in.",
+                "Mark-to-market drawdown samples the simulated liquidation value after exits at each observed bar close, including commission and swap; risk policies still use realized balance and no intrabar mark is inferred.",
                 "Every trade is sized and allowed by the deterministic risk engine (1 position per instrument, daily loss, drawdown, consecutive losses).",
                 $"Tick value is constant ({runSettings.Instrument.TickValue.Amount} {currency.Value} per tick and lot), as read with the contract specification."
             ];
