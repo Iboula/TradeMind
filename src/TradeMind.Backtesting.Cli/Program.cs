@@ -43,7 +43,15 @@ public static class Program
                 throw new ArgumentException("Protected evaluation is temporarily locked until the registered evaluation runner is implemented.");
             if (options.TryGetValue("holdout-from", out var requestedHoldout) && requestedHoldout != ResearchDataBoundary.ReservedFromDay)
                 throw new ArgumentException($"The reserved period starts on {ResearchDataBoundary.ReservedFromDay}; its boundary cannot be overridden.");
-            var dataset = ResearchDataBoundary.ReadBars(barsPath);
+            ResearchEvidenceBundle? evidence = null;
+            string? evidenceCommit = null;
+            if (options.TryGetValue("evidence-dir", out var evidencePath))
+            {
+                if (command != "robustness") throw new ArgumentException("--evidence-dir is supported only by robustness.");
+                evidence = new ResearchEvidenceBundle(evidencePath);
+                evidenceCommit = evidence.CaptureBuild();
+            }
+            var dataset = ResearchDataBoundary.ReadBars(barsPath, evidence?.Bars("research"));
             // Optional window in broker server time: --from inclusive, --to exclusive (yyyy-MM-dd).
             var from = options.TryGetValue("from", out var fromText) ? ServerDay(fromText) : long.MinValue;
             var to = options.TryGetValue("to", out var toText) ? ServerDay(toText) : long.MaxValue;
@@ -54,7 +62,10 @@ public static class Program
             }
 
             if (dataset.Bars.Count < 2) throw new ArgumentException("Fewer than two research bars.");
-            var contract = ContractSpecifications.Read(await File.ReadAllTextAsync(specPath).ConfigureAwait(false));
+            var contractText = evidence is null
+                ? await File.ReadAllTextAsync(specPath).ConfigureAwait(false)
+                : ResearchEvidenceBundle.Decode(evidence.Read("contract", specPath));
+            var contract = ContractSpecifications.Read(contractText);
             if (!string.Equals(contract.Instrument, dataset.Manifest.Instrument, StringComparison.OrdinalIgnoreCase))
             {
                 Console.Error.WriteLine($"The bars are for {dataset.Manifest.Instrument}, the specification for {contract.Instrument}.");
@@ -72,7 +83,7 @@ public static class Program
             var strategyFactory = validate
                 ? null
                 : options.TryGetValue("variant", out var variantLabel)
-                    ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock)).First(item => item.Label == variantLabel).Factory
+                    ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock, evidence)).First(item => item.Label == variantLabel).Factory
                     : ReferenceStrategies.Create(plainName, seed);
 
             var lookahead = strategyFactory is null ? [] : LookaheadCheck.FindLookaheadAcrossCuts(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds);
@@ -91,7 +102,7 @@ public static class Program
             if (validate)
             {
                 var strategyName = options.GetValueOrDefault("strategy", "donchian");
-                var variants = ReferenceStrategies.Variants(strategyName, LoadExternalData(options, clock));
+                var variants = ReferenceStrategies.Variants(strategyName, LoadExternalData(options, clock, evidence));
                 foreach (var variant in variants)
                 {
                     var leak = LookaheadCheck.FindLookaheadAcrossCuts(variant.Factory, dataset.Bars, dataset.Manifest.Point, decisionSeconds);
@@ -121,7 +132,16 @@ public static class Program
                     foreach (var item in robustness.Cases)
                         Console.WriteLine($"  {(item.Passed ? "ok  " : "FAIL")} {item.Name,-30} {item.Statistics.Trades,5} trades {item.Statistics.AverageR,8}R {item.Statistics.NetProfit,10} {contract.AccountCurrency}");
                     Console.WriteLine($"  ROBUSTNESS: {(robustness.Passed ? "PASSED" : "FAILED")}");
-                    if (options.TryGetValue("out", out var robustnessPath)) await File.WriteAllTextAsync(robustnessPath, JsonSerializer.Serialize(robustness, Json)).ConfigureAwait(false);
+                    var reportJson = JsonSerializer.Serialize(robustness, Json);
+                    if (evidence is not null)
+                    {
+                        var execution = new ResearchExecutionEvidence(dataset.Manifest.Instrument, strategyName, label, evidenceCommit!,
+                            capital, spread, commission, decisionSeconds, seed, validationSettings.MinimumTrades,
+                            dataset.Bars[0].Time, dataset.Bars[^1].Time, clock.Name, MonthlyRestart: true);
+                        var candidate = evidence.Finish(execution, System.Text.Encoding.UTF8.GetBytes(reportJson));
+                        Console.WriteLine($"  Evidence captured: {ExperimentIdentity.CandidateId(candidate)} (registration verifies all stress cases and hashes).");
+                    }
+                    if (options.TryGetValue("out", out var robustnessPath)) await File.WriteAllTextAsync(robustnessPath, reportJson).ConfigureAwait(false);
                     return robustness.Passed ? 0 : 7;
                 }
 
@@ -179,7 +199,7 @@ public static class Program
             Console.Error.WriteLine($"REJECTED [{exception.Code}] {exception.Message}");
             return 2;
         }
-        catch (Exception exception) when (exception is ArgumentException or IOException or FormatException)
+        catch (Exception exception) when (exception is ArgumentException or IOException or FormatException or InvalidOperationException or InvalidDataException)
         {
             Console.Error.WriteLine($"ERROR {exception.Message}");
             return 1;
@@ -219,15 +239,15 @@ public static class Program
     /// External data (spec 012): --binance &lt;dir&gt; with fundingRate zips in fr/ and metrics zips in m/
     /// (from data.binance.vision, not committed), and --events &lt;macro calendar csv&gt;.
     /// </summary>
-    private static ExternalMarketData LoadExternalData(Dictionary<string, string> options, BrokerServerClock clock)
+    private static ExternalMarketData LoadExternalData(Dictionary<string, string> options, BrokerServerClock clock, ResearchEvidenceBundle? evidence)
     {
         TimedSeries? funding = null, openInterest = null, ratio = null;
         if (options.TryGetValue("binance", out var directory))
         {
-            var fundingValues = ZipLines(Path.Combine(directory, "fr")).SelectMany(lines => ExternalDataReaders.FundingRates(lines, clock)).ToArray();
+            var fundingValues = ZipLines(Path.Combine(directory, "fr"), "binance-fr", evidence).SelectMany(lines => ExternalDataReaders.FundingRates(lines, clock)).ToArray();
             ResearchDataBoundary.ValidateExternalTimes(fundingValues.Select(item => item.AvailableAt));
             funding = new TimedSeries(fundingValues);
-            var metrics = ZipLines(Path.Combine(directory, "m")).SelectMany(lines => ExternalDataReaders.Metrics(lines, clock)).ToArray();
+            var metrics = ZipLines(Path.Combine(directory, "m"), "binance-m", evidence).SelectMany(lines => ExternalDataReaders.Metrics(lines, clock)).ToArray();
             ResearchDataBoundary.ValidateExternalTimes(metrics.Select(item => item.OpenInterest.AvailableAt));
             openInterest = new TimedSeries(metrics.Select(item => item.OpenInterest));
             ratio = new TimedSeries(metrics.Select(item => item.RetailRatio));
@@ -235,20 +255,20 @@ public static class Program
         }
 
         IReadOnlyList<MacroEvent>? events = options.TryGetValue("events", out var eventsPath)
-            ? ExternalDataReaders.MacroEvents(File.ReadLines(eventsPath), clock)
+            ? ExternalDataReaders.MacroEvents(EvidenceLines(eventsPath, "external-events", evidence), clock)
             : null;
         if (events is not null) ResearchDataBoundary.ValidateExternalTimes(events.Select(item => item.ServerTime));
         TimedSeries? kronos = null;
         if (options.TryGetValue("kronos", out var kronosPath))
         {
-            var forecasts = ExternalDataReaders.KronosForecasts(File.ReadLines(kronosPath), clock).ToArray();
+            var forecasts = ExternalDataReaders.KronosForecasts(EvidenceLines(kronosPath, "external-kronos", evidence), clock).ToArray();
             ResearchDataBoundary.ValidateExternalTimes(forecasts.Select(item => item.AvailableAt));
             kronos = new TimedSeries(forecasts);
         }
         IReadOnlyList<HistoricalBar>? reference = null;
         if (options.TryGetValue("reference", out var referencePath))
         {
-            var referenceSet = ResearchDataBoundary.ReadBars(referencePath);
+            var referenceSet = ResearchDataBoundary.ReadBars(referencePath, evidence?.Bars("reference"));
             reference = referenceSet.Bars;
             Console.WriteLine($"  Reference market: {referenceSet.Manifest.Instrument}, {reference.Count} bars.");
         }
@@ -256,12 +276,25 @@ public static class Program
         return new ExternalMarketData(funding, openInterest, ratio, events, kronos, reference);
     }
 
-    private static IEnumerable<string[]> ZipLines(string directory)
+    private static IEnumerable<string> EvidenceLines(string path, string role, ResearchEvidenceBundle? evidence)
+    {
+        if (evidence is null)
+        {
+            foreach (var line in File.ReadLines(path)) yield return line;
+            yield break;
+        }
+        using var reader = new StringReader(ResearchEvidenceBundle.Decode(evidence.Read(role, path)));
+        while (reader.ReadLine() is { } line) yield return line;
+    }
+
+    private static IEnumerable<string[]> ZipLines(string directory, string role, ResearchEvidenceBundle? evidence)
     {
         if (!Directory.Exists(directory)) yield break;
+        var index = 0;
         foreach (var path in Directory.EnumerateFiles(directory, "*.zip").Order(StringComparer.Ordinal))
         {
-            using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+            using Stream input = evidence is null ? File.OpenRead(path) : new MemoryStream(evidence.Read($"{role}-{++index:D6}", path));
+            using var archive = new System.IO.Compression.ZipArchive(input, System.IO.Compression.ZipArchiveMode.Read);
             foreach (var entry in archive.Entries)
             {
                 using var reader = new StreamReader(entry.Open());
@@ -301,9 +334,10 @@ public static class Program
             --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
             robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
+            --evidence-dir <new directory> captures research bytes, effective settings, build and report for registration.
             holdout and forward: temporarily locked until the registered evaluation runner is implemented.
             experiment-init --journal <file> --campaign <json>: create a future-only journal.
-            experiment-register --journal <file> --definition <json>: freeze a candidate before the campaign starts.
+            experiment-register --journal <file> --definition <json> --evidence <directory>: verify and freeze a research candidate before the campaign starts.
             experiment-status --journal <file>: inspect protocol metadata (no market data or evaluation).
             Research requires separate exports ending on or before 2026-09-01 (exclusive), including reference inputs.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
