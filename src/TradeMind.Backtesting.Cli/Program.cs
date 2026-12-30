@@ -29,7 +29,7 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        if (args.Length > 0 && args[0] is "experiment-init" or "experiment-register" or "experiment-status")
+        if (args.Length > 0 && args[0] is "experiment-init" or "experiment-register" or "experiment-status" or "experiment-checkpoint" or "experiment-verify-anchor")
             return ExperimentCommands.Run(args);
         var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" or "forward" ? args[0] : null;
         var validate = command is not null;
@@ -339,6 +339,8 @@ public static class Program
             experiment-init --journal <file> --campaign <json>: create a future-only journal.
             experiment-register --journal <file> --definition <json> --evidence <directory>: verify and freeze a research candidate before the campaign starts.
             experiment-status --journal <file>: inspect protocol metadata (no market data or evaluation).
+            experiment-checkpoint --journal <file> --out <new JSON>: export the exact journal checkpoint.
+            experiment-verify-anchor: verify a detached signature and independently pinned journal/key/checkpoint (spec 024).
             Research requires separate exports ending on or before 2026-09-01 (exclusive), including reference inputs.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
