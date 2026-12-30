@@ -9,5 +9,6 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <ProjectReference Include="..\..\src\TradeMind.Backtesting.Application\TradeMind.Backtesting.Application.csproj" />
+    <ProjectReference Include="..\..\src\TradeMind.Backtesting.Cli\TradeMind.Backtesting.Cli.csproj" />
   </ItemGroup>
 </Project>

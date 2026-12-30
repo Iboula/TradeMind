@@ -61,6 +61,11 @@ public static class LookaheadCheck
     /// <summary>Every signal the strategy gives over the bars, assuming it is always flat.</summary>
     public static IReadOnlyList<RecordedSignal> CollectSignals(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds)
     {
+        return CollectSignalsUntil(strategyFactory, bars, point, decisionTimeframeSeconds, long.MaxValue);
+    }
+
+    private static IReadOnlyList<RecordedSignal> CollectSignalsUntil(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, long cutoff)
+    {
         ArgumentNullException.ThrowIfNull(strategyFactory);
         ArgumentNullException.ThrowIfNull(bars);
         var strategy = strategyFactory(bars);
@@ -69,6 +74,7 @@ public static class LookaheadCheck
         var context = new StrategyContext(point, decisionTimeframeSeconds, PositionOpen: false);
         foreach (var bar in bars)
         {
+            if (bar.Time > cutoff) break;
             if (!aggregator.Add(bar)) continue;
             var history = aggregator.Completed;
             var signal = strategy.OnBarClose(history, context);
@@ -79,33 +85,60 @@ public static class LookaheadCheck
     }
 
     /// <summary>
-    /// The factory receives the series being replayed, so a strategy may precompute features over it for
-    /// speed; this check is what proves that such features never use bars after the decision.
-    /// Runs the strategy twice: on the real bars, then with every bar from <paramref name="cutTime"/> on
-    /// shifted 5% up. Signals decided with bars before the cut (executed at the cut at the latest) must not change; any difference means the strategy
-    /// used data it could not have had. Returns the differing signals (empty when the strategy is clean).
+    /// Diagnostic (not a proof of causality): compare past signals with a truncated dataset and
+    /// with a changed suffix, including the execution bar which the decision must not observe.
     /// </summary>
     public static IReadOnlyList<string> FindLookahead(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, long cutTime)
     {
-        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds).Where(item => item.ExecutionTime <= cutTime).ToArray();
+        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds);
+        return CompareCut(strategyFactory, bars, point, decisionTimeframeSeconds, cutTime, real);
+    }
+
+    /// <summary>Check three deterministic cuts, stopping at the first detected violation.</summary>
+    public static IReadOnlyList<string> FindLookaheadAcrossCuts(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(bars);
+        if (bars.Count < 2) return [];
+        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds);
+        foreach (var index in new[] { bars.Count / 4, bars.Count / 2, (int)(3L * bars.Count / 4) }.Distinct().Where(i => i > 0 && i < bars.Count))
+        {
+            var differences = CompareCut(strategyFactory, bars, point, decisionTimeframeSeconds, bars[index].Time, real);
+            if (differences.Count != 0) return differences;
+        }
+        return [];
+    }
+
+    private static IReadOnlyList<string> CompareCut(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory, IReadOnlyList<HistoricalBar> bars, decimal point, int timeframe, long cutTime, IReadOnlyList<RecordedSignal> real)
+    {
+        var expected = real.Where(item => item.ExecutionTime <= cutTime).ToArray();
+        var prefix = bars.TakeWhile(bar => bar.Time <= cutTime).ToArray();
         var altered = bars.Select(bar => bar.Time < cutTime ? bar : bar with
         {
             Open = bar.Open * 105 / 100,
             High = bar.High * 105 / 100,
             Low = bar.Low * 105 / 100,
-            Close = bar.Close * 105 / 100
+            Close = bar.Close * 105 / 100,
+            TickVolume = bar.TickVolume / 2 + 1,
+            RealVolume = bar.RealVolume / 2 + 1,
+            Spread = bar.Spread / 2 + 1
         }).ToArray();
-        var shifted = CollectSignals(strategyFactory, altered, point, decisionTimeframeSeconds).Where(item => item.ExecutionTime <= cutTime).ToArray();
         var differences = new List<string>();
-        var count = Math.Max(real.Length, shifted.Length);
-        for (var index = 0; index < count; index++)
-        {
-            var left = index < real.Length ? real[index] : null;
-            var right = index < shifted.Length ? shifted[index] : null;
-            if (left != right) differences.Add($"signal {index + 1}: {Describe(left)} became {Describe(right)}");
-        }
-
+        Compare("truncated suffix", prefix);
+        Compare("perturbed suffix", altered);
         return differences;
+
+        void Compare(string caseName, IReadOnlyList<HistoricalBar> replay)
+        {
+            // The factory still sees the full replay, but decisions after the cut are unnecessary.
+            var actual = CollectSignalsUntil(factory, replay, point, timeframe, cutTime);
+            var count = Math.Max(expected.Length, actual.Count);
+            for (var index = 0; index < count; index++)
+            {
+                var left = index < expected.Length ? expected[index] : null;
+                var right = index < actual.Count ? actual[index] : null;
+                if (left != right) differences.Add($"cut {cutTime}, {caseName}, signal {index + 1}: {Describe(left)} became {Describe(right)}");
+            }
+        }
     }
 
     private static string Describe(RecordedSignal? signal) =>
