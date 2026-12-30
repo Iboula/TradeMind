@@ -12,7 +12,9 @@ public sealed record ValidationSettings(
     decimal Significance = 0.05m,
     int MinimumInSampleTrades = 10,
     int Seed = 20261229,
-    int Trials = 1);
+    int Trials = 1,
+    int BootstrapBlockDays = 7,
+    int MinimumBootstrapBlocks = 8);
 
 /// <summary>
 /// Statistical validation (spec 010, E7). The parameters are chosen on the in-sample part only; the chosen
@@ -189,32 +191,46 @@ public sealed class StrategyValidator(BacktestEngine engine)
 
     private async Task<ValidationReport> JudgeRunsAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, IReadOnlyList<BacktestResult> runs, string selectedLabel, IReadOnlyList<VariantResult> variants, IReadOnlyList<WalkForwardFold>? folds, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
     {
-        var rMultiples = runs.SelectMany(run => run.Trades).Select(trade => trade.RMultiple).ToArray();
-        var interval = Bootstrap(rMultiples, validation.BootstrapIterations, validation.Seed);
-        var benchmark = await RandomBenchmarkAsync(windows, Combine(runs), settings, validation, cancellationToken).ConfigureAwait(false);
+        if (validation.RandomRuns <= 0) throw new ArgumentOutOfRangeException(nameof(validation), "RandomRuns must be positive.");
+        if (validation.MinimumBootstrapBlocks < 2) throw new ArgumentOutOfRangeException(nameof(validation), "At least two temporal blocks are required.");
+        var temporal = BlockBootstrap(runs.SelectMany(run => run.Trades).ToArray(), validation.BootstrapBlockDays, validation.BootstrapIterations, validation.Seed);
+        var interval = temporal.Interval;
+        var statistics = Combine(runs);
+        var benchmark = await RandomBenchmarkAsync(windows, statistics, settings, validation, cancellationToken).ConfigureAwait(false);
+        var matched = await MatchedBenchmarkAsync(windows, runs, statistics, settings, validation, cancellationToken).ConfigureAwait(false);
 
         var reasons = new List<string>();
-        var statistics = Combine(runs);
         ValidationVerdict verdict;
         if (statistics.Trades < validation.MinimumTrades)
         {
             verdict = ValidationVerdict.Inconclusive;
             reasons.Add($"Only {statistics.Trades} out-of-sample trades; at least {validation.MinimumTrades} are needed to decide.");
         }
+        else if (statistics.NetProfit > 0 && temporal.ActiveBlocks < validation.MinimumBootstrapBlocks)
+        {
+            verdict = ValidationVerdict.Inconclusive;
+            reasons.Add($"Only {temporal.ActiveBlocks} active {temporal.BlockDays}-day blocks; at least {validation.MinimumBootstrapBlocks} are needed for a positive verdict.");
+        }
         else
         {
             if (statistics.NetProfit <= 0) reasons.Add($"Out of sample the net result is {statistics.NetProfit} {runs[0].Currency} after costs.");
             if (interval.Lower95 <= 0) reasons.Add($"The 95% interval of the expectancy is [{interval.Lower95}R; {interval.Upper95}R]; it includes zero or less.");
             if (benchmark.PValueAverageR >= validation.Significance) reasons.Add($"Random entries do as well in {benchmark.PValueAverageR:P1} of the runs (needs below {validation.Significance:P2}{(validation.Trials > 1 ? $", global alpha spending, trial {validation.Trials}" : "")}).");
+            if (reasons.Count == 0 && (matched.MedianAverageR is not { } matchedMedian || statistics.AverageR <= matchedMedian || statistics.NetProfit <= matched.MedianNetProfit))
+                reasons.Add("The candidate does not outperform the conditional matched-direction benchmark on both median net profit and mean R, or no matched trades are available.");
             verdict = reasons.Count == 0 ? ValidationVerdict.Edge : ValidationVerdict.NoEdge;
-            if (verdict == ValidationVerdict.Edge) reasons.Add("Profitable out of sample, expectancy above zero with 95% confidence, and better than random entries.");
+            if (verdict == ValidationVerdict.Edge) reasons.Add("Research screen passed: profitable after costs, positive temporal-bootstrap interval and better than both random-entry and matched-direction baselines. This is not a promotion or proof of a calibrated null.");
         }
 
         return new ValidationReport(
             strategyName, dataset.Manifest.Instrument,
             settings.Clock.ToUtc(firstTime), settings.Clock.ToUtc(windows[0].Bars[0].Time), settings.Clock.ToUtc(windows[^1].Bars[^1].Time),
             variants,
-            selectedLabel, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons, folds, validation.Trials, validation.Significance);
+            selectedLabel, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons, folds, validation.Trials, validation.Significance)
+        {
+            TemporalBootstrap = temporal,
+            MatchedDirection = matched
+        };
     }
 
     public static (HistoricalBarDataset InSample, HistoricalBarDataset OutOfSample) Split(HistoricalBarDataset dataset, decimal inSampleShare)
@@ -251,6 +267,89 @@ public sealed class StrategyValidator(BacktestEngine engine)
             Math.Round((decimal)atOrBelowZero / iterations, 4));
     }
 
+    /// <summary>
+    /// Non-overlapping broker-time blocks anchored at Unix epoch. Resample entire active blocks;
+    /// each replication is the trade-weighted mean, not the mean of unequal block means.
+    /// Dependence within a block is preserved, not dependence between blocks.
+    /// </summary>
+    public static BlockBootstrapReport BlockBootstrap(IReadOnlyList<BacktestTrade> trades, int blockDays, int iterations, int seed)
+    {
+        ArgumentNullException.ThrowIfNull(trades);
+        if (blockDays <= 0) throw new ArgumentOutOfRangeException(nameof(blockDays));
+        if (iterations <= 0) throw new ArgumentOutOfRangeException(nameof(iterations));
+        var blockSeconds = blockDays * 86400L;
+        var blocks = trades.GroupBy(trade => trade.EntryTime / blockSeconds)
+            .OrderBy(group => group.Key)
+            .Select(group => (Sum: group.Sum(trade => trade.RMultiple), Count: group.Count())).ToArray();
+        if (blocks.Length == 0) return new BlockBootstrapReport(blockDays, 0, new ConfidenceInterval(0, 0, 0, 1));
+
+        var random = new Random(seed);
+        var means = new decimal[iterations];
+        for (var iteration = 0; iteration < iterations; iteration++)
+        {
+            decimal sum = 0;
+            long count = 0;
+            for (var index = 0; index < blocks.Length; index++)
+            {
+                var block = blocks[random.Next(blocks.Length)];
+                sum += block.Sum;
+                count += block.Count;
+            }
+
+            means[iteration] = sum / count;
+        }
+
+        Array.Sort(means);
+        return new BlockBootstrapReport(blockDays, blocks.Length, new ConfidenceInterval(
+            trades.Average(trade => trade.RMultiple),
+            means[(int)(0.025 * (iterations - 1))],
+            means[(int)(0.975 * (iterations - 1))],
+            (decimal)means.Count(mean => mean <= 0) / iterations));
+    }
+
+    private async Task<MatchedDirectionReport> MatchedBenchmarkAsync(IReadOnlyList<HistoricalBarDataset> windows, IReadOnlyList<BacktestResult> original, BacktestStatistics statistic, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
+    {
+        var offered = original.Sum(run => run.Opportunities.Count);
+        if (offered == 0 || statistic.Trades == 0)
+            return new MatchedDirectionReport(offered, 0, 0, 0, 0, null, null, 0, 0, null);
+
+        // Diagnostic only; limit its cost independently of the larger confirmatory random benchmark.
+        var count = Math.Min(validation.RandomRuns, 200);
+        if (count <= 0) throw new ArgumentOutOfRangeException(nameof(validation), "RandomRuns must be positive.");
+
+        async Task<BacktestStatistics> ReplayAsync(ReplayDirection mode, int seed, CancellationToken token)
+        {
+            var results = new List<BacktestResult>(windows.Count);
+            for (var index = 0; index < windows.Count; index++)
+            {
+                var strategy = new MatchedDirectionStrategy(original[index].Opportunities, mode, unchecked(seed * 397 ^ index));
+                results.Add(await engine.RunAsync(windows[index], strategy, settings, token).ConfigureAwait(false));
+            }
+
+            return Combine(results);
+        }
+
+        var inverted = await ReplayAsync(ReplayDirection.Inverted, validation.Seed, cancellationToken).ConfigureAwait(false);
+        var replay = new BacktestStatistics[count];
+        await Parallel.ForAsync(0, count, cancellationToken, async (index, token) =>
+        {
+            replay[index] = await ReplayAsync(ReplayDirection.Random, unchecked(validation.Seed + index + 1), token).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        var traded = replay.Where(run => run.Trades > 0).ToArray();
+        return new MatchedDirectionReport(offered, count, traded.Length,
+            Median(replay.Select(run => (decimal)run.Trades)), Median(replay.Select(run => run.NetProfit)),
+            traded.Length == 0 ? null : Median(traded.Select(run => run.AverageR)),
+            traded.Length == 0 ? null : (decimal)traded.Count(run => run.AverageR >= statistic.AverageR) / traded.Length,
+            inverted.Trades, inverted.NetProfit, inverted.Trades == 0 ? null : inverted.AverageR);
+    }
+
+    private static decimal Median(IEnumerable<decimal> values)
+    {
+        var sorted = values.Order().ToArray();
+        return sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[(sorted.Length / 2) - 1] + sorted[sorted.Length / 2]) / 2;
+    }
+
     private async Task<RandomBenchmark> RandomBenchmarkAsync(IReadOnlyList<HistoricalBarDataset> windows, BacktestStatistics strategy, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
     {
         // Same entry frequency as the strategy: signals per decision bar.
@@ -264,12 +363,6 @@ public sealed class StrategyValidator(BacktestEngine engine)
             var combined = Combine(results);
             runs[run] = (combined.NetProfit, combined.AverageR);
         }).ConfigureAwait(false);
-
-        static decimal Median(IEnumerable<decimal> values)
-        {
-            var sorted = values.Order().ToArray();
-            return sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[(sorted.Length / 2) - 1] + sorted[sorted.Length / 2]) / 2;
-        }
 
         // One-sided p-values with the +1 correction: share of random runs at least as good as the strategy.
         var netP = (decimal)(runs.Count(item => item.Net >= strategy.NetProfit) + 1) / (validation.RandomRuns + 1);
