@@ -256,7 +256,7 @@ public sealed class LookaheadCheckTests
     {
         var bars = Wave(3000);
         foreach (var name in new[] { "donchian", "random" })
-            Assert.Empty(LookaheadCheck.FindLookahead(ReferenceStrategies.Create(name), bars, 0.01m, 900, bars[1500].Time));
+            Assert.Empty(LookaheadCheck.FindLookaheadAcrossCuts(ReferenceStrategies.Create(name), bars, 0.01m, 900));
     }
 
     [Fact]
@@ -267,6 +267,43 @@ public sealed class LookaheadCheckTests
         var differences = LookaheadCheck.FindLookahead(series => new PeekingStrategy(series), bars, 0.01m, 60, bars[300].Time);
 
         Assert.NotEmpty(differences);
+    }
+
+    [Fact]
+    public void AFactoryDependingOnTotalDatasetLengthIsCaught()
+    {
+        var bars = Wave(600);
+        Assert.NotEmpty(LookaheadCheck.FindLookaheadAcrossCuts(series => new FutureMetadataStrategy(series, useLength: true), bars, 0.01m, 60));
+    }
+
+    [Fact]
+    public void AFactoryDependingOnFutureVolumeIsCaught()
+    {
+        var bars = Wave(600);
+        Assert.NotEmpty(LookaheadCheck.FindLookahead(series => new FutureMetadataStrategy(series, useLength: false), bars, 0.01m, 60, bars[300].Time));
+    }
+
+    [Fact]
+    public void MultipleCutsCatchALeakLimitedToTheFirstQuarter()
+    {
+        var bars = Wave(600);
+        Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory = series => new QuarterPeekingStrategy(series);
+        Assert.Empty(LookaheadCheck.FindLookahead(factory, bars, 0.01m, 60, bars[300].Time));
+        Assert.NotEmpty(LookaheadCheck.FindLookaheadAcrossCuts(factory, bars, 0.01m, 60));
+    }
+
+    private sealed class FutureMetadataStrategy(IReadOnlyList<HistoricalBar> bars, bool useLength) : IBarStrategy
+    {
+        public string Name => "future-metadata";
+        public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context) =>
+            new(TradeSide.Long, useLength ? bars.Count : bars[^1].TickVolume, 1000, "future metadata");
+    }
+
+    private sealed class QuarterPeekingStrategy(IReadOnlyList<HistoricalBar> bars) : IBarStrategy
+    {
+        public string Name => "quarter-peeking";
+        public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context) =>
+            history.Count == 150 && bars[150].TickVolume == 10 ? new(TradeSide.Long, 100, 200, "future volume") : null;
     }
 
     [Fact]
