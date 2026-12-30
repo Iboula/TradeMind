@@ -29,6 +29,8 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] is "experiment-init" or "experiment-register" or "experiment-status")
+            return ExperimentCommands.Run(args);
         var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" or "forward" ? args[0] : null;
         var validate = command is not null;
         var options = ParseOptions(validate ? args[1..] : args);
@@ -38,7 +40,7 @@ public static class Program
         {
             // Until experiment registration and atomic trial reservations exist, do not open protected data.
             if (command is "holdout" or "forward")
-                throw new ArgumentException("Protected evaluation is temporarily locked until immutable experiment registration and atomic trial accounting are implemented.");
+                throw new ArgumentException("Protected evaluation is temporarily locked until the registered evaluation runner is implemented.");
             if (options.TryGetValue("holdout-from", out var requestedHoldout) && requestedHoldout != ResearchDataBoundary.ReservedFromDay)
                 throw new ArgumentException($"The reserved period starts on {ResearchDataBoundary.ReservedFromDay}; its boundary cannot be overridden.");
             var dataset = ResearchDataBoundary.ReadBars(barsPath);
@@ -299,7 +301,10 @@ public static class Program
             --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
             robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
-            holdout and forward: temporarily locked until immutable experiment registration and atomic trial accounting.
+            holdout and forward: temporarily locked until the registered evaluation runner is implemented.
+            experiment-init --journal <file> --campaign <json>: create a future-only journal.
+            experiment-register --journal <file> --definition <json>: freeze a candidate before the campaign starts.
+            experiment-status --journal <file>: inspect protocol metadata (no market data or evaluation).
             Research requires separate exports ending on or before 2026-09-01 (exclusive), including reference inputs.
             --from/--to yyyy-MM-dd (server time, --to exclusive) restrict the data.
             Defaults: 300 in the account currency, 1% risk per trade (risk engine profile), decisions on 15-minute
