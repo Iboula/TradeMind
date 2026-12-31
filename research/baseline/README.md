@@ -62,3 +62,13 @@ python research/baseline/signal_audit.py --plan data/vtmarkets/research-001/plan
 ```
 
 No external input, no protected period, no tuning and no live trading. Preserve the original plan and machine culture; results may differ from capital replay because always-flat state permits overlapping opportunities.
+
+
+## Signal audit v2 / weekly stress (spec 034)
+
+Preserve signal-audit-001 (v1). V2 adds only broker-day aggregate sums for the greedy disjoint set. The stress analyzer refuses any changed v1 metric, hashes and plan must match. Run:
+```cmd
+python research/baseline/signal_audit.py --plan data/vtmarkets/research-001/plan.exploratory-v3.json --baseline data/baseline/run-001 --output data/baseline/signal-audit-002
+python research/baseline/signal_robustness.py --prior data/baseline/signal-audit-001 --current data/baseline/signal-audit-002 --output data/baseline/signal-stress-001.json
+```
+For all 48 fixed combinations (including empty cases), show 1x/1.5x/2x costs in points, positive active weeks and leave-best-week-out at 2x. Resample whole active calendar weeks with replacement (20,000 deterministic draws, minimum 12 active weeks) and report the one-sided empirical lower quantile 0.05/48 at 2x. This is an exploratory descriptor, not a calibrated simultaneous confidence bound: weekly exchangeability is unverified, inactive weeks are not sampled, the historical period is repeatedly inspected, and costs/ticks are proxies. No candidate promotion or trading.

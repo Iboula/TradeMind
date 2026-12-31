@@ -24,7 +24,7 @@ class SignalAuditTests(unittest.TestCase):
                               "long_signals": 1, "short_signals": 0, "correct_direction": 1, "flat_price": 0,
                               "positive_after_costs": 0, "active_server_days": 1, "non_overlapping_evaluated": 1,
                               "mean_signed_points": 10, "mean_net_points": -23, "mean_inverted_net_points": -43,
-                              "mean_symmetric_direction_net_points": -33, "non_overlapping_mean_net_points": -23}
+                              "mean_symmetric_direction_net_points": -33, "non_overlapping_mean_net_points": -23, "non_overlapping_days": [{"server_day": 20454, "observations": 1, "signed_points_sum": 10, "cost_points_sum": 33}]}
                              for minutes in signal_audit.HORIZONS]}
 
     def fake(self, command, **kwargs):

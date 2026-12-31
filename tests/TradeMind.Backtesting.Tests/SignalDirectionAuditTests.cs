@@ -29,6 +29,10 @@ public sealed class SignalDirectionAuditTests
         Assert.Equal(-52m, first.MeanInvertedNetPoints);
         Assert.Equal(-18m, first.MeanSymmetricDirectionNetPoints);
         Assert.Equal(1, first.NonOverlappingEvaluated);
+        var day = Assert.Single(first.NonOverlappingDays);
+        Assert.Equal(1, day.Observations);
+        Assert.Equal(30m, day.SignedPointsSum);
+        Assert.Equal(14m, day.CostPointsSum);
         Assert.Equal(1, report.Horizons[2].InsufficientWindow);
         Assert.Null(report.Horizons[2].MeanNetPoints);
 
