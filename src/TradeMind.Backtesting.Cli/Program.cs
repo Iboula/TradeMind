@@ -34,12 +34,15 @@ public static class Program
         var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" or "forward" ? args[0] : null;
         var validate = command is not null;
         var diagnostic = args.Length > 0 && args[0] == "diagnose";
-        var options = ParseOptions(validate || diagnostic ? args[1..] : args);
+        var signalAudit = args.Length > 0 && args[0] == "signal-audit";
+        var options = ParseOptions(validate || diagnostic || signalAudit ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
             return Usage();
         try
         {
-            if (diagnostic) ValidateDiagnosticOptions(options);
+            if (diagnostic || signalAudit) ValidateDiagnosticOptions(options);
+            if (signalAudit && Number(options, "capital", 0) != 100)
+                throw new ArgumentException("signal-audit uses the original 100 EUR baseline options for identity only; no position sizing.");
             // Until experiment registration and atomic trial reservations exist, do not open protected data.
             if (command is "holdout" or "forward")
                 throw new ArgumentException("Protected evaluation is temporarily locked until the registered evaluation runner is implemented.");
@@ -117,6 +120,14 @@ public static class Program
                 instrument, capital, profile, dataset.Manifest.Point,
                 new BacktestCosts(spread, commission, contract.SwapLong, contract.SwapShort),
                 decisionSeconds, clock);
+            if (signalAudit)
+            {
+                var report = SignalDirectionAudit.Run(dataset, plainName, options["variant"], strategyFactory!, settings);
+                await using var signalStream = new FileStream(options["out"], FileMode.CreateNew, FileAccess.Write);
+                await JsonSerializer.SerializeAsync(signalStream, report, Json).ConfigureAwait(false);
+                Console.WriteLine($"Signal audit only: {report.Instrument} {report.Strategy}, {report.Signals} signals; no trades, sizing or edge verdict.");
+                return 0;
+            }
             if (diagnostic)
             {
                 var report = await CapitalDiagnostic.RunAsync(dataset, plainName, options["variant"], strategyFactory!, settings, CancellationToken.None).ConfigureAwait(false);
@@ -386,7 +397,7 @@ public static class Program
     {
         Console.Error.WriteLine("""
             Usage:
-              trademind-backtest [validate|confirm|walk-forward|robustness|diagnose] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
+              trademind-backtest [validate|confirm|walk-forward|robustness|diagnose|signal-audit] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
                                  [--strategy donchian|opening-range|ema-pullback|random] [--seed 1] [--timeframe 15]
                                  [--capital 300] [--spread <points>] [--commission 0] [--out result.json]
             validate: tunes the strategy's parameter grid on the first 60% (--split), runs the best variant once on the
@@ -394,6 +405,8 @@ public static class Program
             --research-family-size N: exploratory validate only, random benchmark threshold 0.05/N (not a calibrated null).
             diagnose: replay an explicit baseline variant on the same 40% historical window once, with a fixed simulated capital
             (100/300/1000/3000), explicit M15 and costs, and --out <new JSON>. No tuning, random benchmark or edge verdict.
+            signal-audit: direction-only diagnostics at fixed 15/60/240 minute horizons on the same 40% window,
+            same frozen variant and explicit baseline 100 EUR options. No position sizing, orders, stops or candidate verdict.
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
             --restart monthly (validate or confirm) pools independent refilled accounts; diagnostic only.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; monthly independent accounts, diagnostic only.

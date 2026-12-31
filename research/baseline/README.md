@@ -51,3 +51,14 @@ From the repository root after building Release:
 python research/baseline/diagnose.py --plan data/vtmarkets/research-001/plan.exploratory-v3.json --baseline data/baseline/run-001 --output data/baseline/diagnostic-001
 ```
 Use the same machine/paths and culture as the baseline (variant labels are culture-dependent in the current CLI). Keep results local and upload only reviewed diagnostics; never commit datasets or account credentials. The summary records all completed/failed/blocked cases and report hashes. A successful exit only attests completion, not profitability.
+
+
+## Signal direction audit (spec 033)
+
+Audits the same 16 frozen v3 baseline labels at fixed 15/60/240 minute horizons without positions or risk sizing. Always-flat strategy state; completed aligned M15 buckets only. The label is the signed change between the next admissible M1 bid-open and the exact future M1 bid-open, with side-specific spread floored by the plan and round-trip commission converted to points using the contract snapshot. Stops, targets, leverage and account state are not simulated. Exclude stale entries, entries immediately after gaps, incomplete horizon paths, horizon ends beyond the window and crossings of the broker server day (swap not modeled). Report exclusions, raw and cost-adjusted means, same-time inverted direction, expected symmetric-direction cost-adjusted mean, days and a greedy nonoverlapping subset. A nonoverlapping subset is not proof of independence. These are descriptive measurements on previously examined data, not a calibrated hypothesis test or promotion gate.
+
+```cmd
+python research/baseline/signal_audit.py --plan data/vtmarkets/research-001/plan.exploratory-v3.json --baseline data/baseline/run-001 --output data/baseline/signal-audit-001
+```
+
+No external input, no protected period, no tuning and no live trading. Preserve the original plan and machine culture; results may differ from capital replay because always-flat state permits overlapping opportunities.
