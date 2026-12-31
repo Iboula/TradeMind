@@ -119,6 +119,7 @@ public static class Program
                     MinimumTrades: (int)Number(options, "min-trades", 30m));
                 if (command == "robustness")
                 {
+                    if (options.ContainsKey("restart")) throw new ArgumentException("Robustness always uses continuous capital; --restart is not allowed.");
                     var label = options.GetValueOrDefault("variant") ?? throw new ArgumentException("robustness needs --variant with the frozen variant label.");
                     var variant = variants.FirstOrDefault(item => item.Label == label)
                         ?? throw new ArgumentException($"Unknown variant '{label}'. Known: {string.Join(" | ", variants.Select(item => item.Label))}");
@@ -128,16 +129,16 @@ public static class Program
                         Costs = settings.Costs with { SpreadPoints = spread * 2, RoundTripCommissionPerLot = commission * 2 }
                     };
                     var robustness = await new RobustnessCheck(new BacktestEngine()).RunAsync(dataset, strategyName, variant, settings, doubled, CancellationToken.None).ConfigureAwait(false);
-                    Console.WriteLine($"{strategyName} ({label}) on {robustness.Instrument}, {robustness.FromUtc:yyyy-MM-dd} to {robustness.ToUtc:yyyy-MM-dd} UTC, monthly restarts:");
+                    Console.WriteLine($"{strategyName} ({label}) on {robustness.Instrument}, {robustness.FromUtc:yyyy-MM-dd} to {robustness.ToUtc:yyyy-MM-dd} UTC, continuous capital:");
                     foreach (var item in robustness.Cases)
-                        Console.WriteLine($"  {(item.Passed ? "ok  " : "FAIL")} {item.Name,-30} {item.Statistics.Trades,5} trades {item.Statistics.AverageR,8}R {item.Statistics.NetProfit,10} {contract.AccountCurrency}");
+                        Console.WriteLine($"  {(item.Passed ? "ok  " : "FAIL")} {item.Name,-30} {item.Statistics.Trades,5} trades {item.Statistics.AverageR,8}R {item.Statistics.NetProfit,10} {contract.AccountCurrency}, mark-to-market drawdown {item.Statistics.MarkToMarketDrawdownPercent}%");
                     Console.WriteLine($"  ROBUSTNESS: {(robustness.Passed ? "PASSED" : "FAILED")}");
                     var reportJson = JsonSerializer.Serialize(robustness, Json);
                     if (evidence is not null)
                     {
                         var execution = new ResearchExecutionEvidence(dataset.Manifest.Instrument, strategyName, label, evidenceCommit!,
                             capital, spread, commission, decisionSeconds, seed, validationSettings.MinimumTrades,
-                            dataset.Bars[0].Time, dataset.Bars[^1].Time, clock.Name, MonthlyRestart: true);
+                            dataset.Bars[0].Time, dataset.Bars[^1].Time, clock.Name, MonthlyRestart: false);
                         var candidate = evidence.Finish(execution, System.Text.Encoding.UTF8.GetBytes(reportJson));
                         Console.WriteLine($"  Evidence captured: {ExperimentIdentity.CandidateId(candidate)} (registration verifies all stress cases and hashes).");
                     }
@@ -179,6 +180,7 @@ public static class Program
             Console.WriteLine($"{result.Strategy} on {result.Instrument}, {result.DecisionTimeframe} decisions, {result.FromUtc:yyyy-MM-dd} to {result.ToUtc:yyyy-MM-dd} UTC");
             Console.WriteLine($"  Lookahead diagnostic: no differences at the tested cuts (prefix and suffix).");
             Console.WriteLine($"  Capital {s.StartingCapital} {result.Currency} -> {s.FinalEquity} ({s.ReturnPercent:+0.##;-0.##;0}%), max drawdown {s.MaximumDrawdown} ({s.MaximumDrawdownPercent}%).");
+            Console.WriteLine($"  Mark-to-market drawdown at observed bar closes: {s.MarkToMarketDrawdown} ({s.MarkToMarketDrawdownPercent}%).");
             Console.WriteLine($"  Trades {s.Trades}: win rate {s.WinRate}%, profit factor {(s.ProfitFactor is { } pf ? pf.ToString(CultureInfo.InvariantCulture) : "n/a")}, expectancy {s.ExpectancyPerTrade} per trade ({s.AverageR}R), worst losing streak {s.MaximumConsecutiveLosses}.");
             Console.WriteLine($"  Costs: spread {s.TotalSpreadCost}, commission {s.TotalCommission}, swap {s.TotalSwap}.");
             Console.WriteLine($"  Signals {s.Signals}: {s.RejectedSignals} refused by the risk engine, {s.SignalsSkippedAfterGap} skipped after a data gap.");
@@ -219,7 +221,10 @@ public static class Program
         var o = report.OutOfSample;
         var ci = report.OutOfSampleExpectancyR;
         var b = report.Benchmark;
-        Console.WriteLine($"  Out of sample ({report.SelectedVariant}): {o.Trades} trades, net {o.NetProfit} {currency}, win rate {o.WinRate}%, max drawdown {o.MaximumDrawdownPercent}%.");
+        Console.WriteLine($"  Capital mode: {report.CapitalMode}.");
+        if (report.CapitalMode != CapitalReplayMode.Continuous)
+            Console.WriteLine("  Diagnostic only: pooled independent accounts; net is a sum, drawdown is the worst individual window, not one portfolio.");
+        Console.WriteLine($"  Out of sample ({report.SelectedVariant}): {o.Trades} trades, net {o.NetProfit} {currency}, win rate {o.WinRate}%, realized drawdown {o.MaximumDrawdownPercent}%, mark-to-market {o.MarkToMarketDrawdownPercent}%.");
         Console.WriteLine($"  Expectancy {ci.Mean:0.####}R, 95% interval [{ci.Lower95:0.####}R; {ci.Upper95:0.####}R].");
         if (report.TemporalBootstrap is { } temporal)
             Console.WriteLine($"  Temporal bootstrap: {temporal.ActiveBlocks} active {temporal.BlockDays}-day blocks.");
@@ -331,9 +336,9 @@ public static class Program
             validate: tunes the strategy's parameter grid on the first 60% (--split), runs the best variant once on the
             rest, and compares it with random entries (--random-runs 200) and a bootstrap interval (--min-trades 30).
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
-            --restart monthly (validate or confirm) starts each calendar month again from the same capital and pools the trades.
-            walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; months restart from the capital.
-            robustness: one frozen --variant with costs doubled, entry one bar later and settings at 50%/150%; all must stay profitable.
+            --restart monthly (validate or confirm) pools independent refilled accounts; diagnostic only.
+            walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; monthly independent accounts, diagnostic only.
+            robustness: five stress cases, each on one continuous account, without monthly restarts; all must stay profitable.
             --evidence-dir <new directory> captures research bytes, effective settings, build and report for registration.
             holdout and forward: temporarily locked until the registered evaluation runner is implemented.
             experiment-init --journal <file> --campaign <json>: create a future-only journal.

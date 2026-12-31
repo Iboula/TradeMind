@@ -58,7 +58,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
             ? eligible.OrderByDescending(item => item.Statistics.AverageR).ThenByDescending(item => item.Statistics.Trades).First()
             : results.OrderByDescending(item => item.Statistics.Trades).First();
 
-        return await JudgeAsync(dataset, strategyName, inSample.Bars[0].Time, outWindows, selected.Variant, results.Select(item => new VariantResult(item.Variant.Label, item.Statistics)).ToArray(), settings, validation, cancellationToken).ConfigureAwait(false);
+        return await JudgeAsync(dataset, strategyName, inSample.Bars[0].Time, outWindows, selected.Variant, results.Select(item => new VariantResult(item.Variant.Label, item.Statistics)).ToArray(), settings, validation, cancellationToken, monthlyRestart).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -78,7 +78,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
         ArgumentNullException.ThrowIfNull(validation);
         if (dataset.Bars.Count < 2) throw new ArgumentException("At least two bars are required.", nameof(dataset));
         IReadOnlyList<HistoricalBarDataset> windows = monthlyRestart ? Months(dataset) : [dataset];
-        return JudgeAsync(dataset, strategyName, dataset.Bars[0].Time, windows, variant, [], settings, validation, cancellationToken);
+        return JudgeAsync(dataset, strategyName, dataset.Bars[0].Time, windows, variant, [], settings, validation, cancellationToken, monthlyRestart);
     }
 
     public static IReadOnlyList<HistoricalBarDataset> Months(HistoricalBarDataset dataset)
@@ -122,7 +122,11 @@ public sealed class StrategyValidator(BacktestEngine engine)
             runs.Max(run => run.Statistics.MaximumDrawdown), runs.Max(run => run.Statistics.MaximumDrawdownPercent), worst,
             runs.Sum(run => run.Statistics.TotalSpreadCost), runs.Sum(run => run.Statistics.TotalCommission), runs.Sum(run => run.Statistics.TotalSwap),
             start, start + net, start == 0 ? 0 : Math.Round(100m * net / start, 2),
-            runs.Sum(run => run.Statistics.Signals), runs.Sum(run => run.Statistics.RejectedSignals), runs.Sum(run => run.Statistics.SignalsSkippedAfterGap));
+            runs.Sum(run => run.Statistics.Signals), runs.Sum(run => run.Statistics.RejectedSignals), runs.Sum(run => run.Statistics.SignalsSkippedAfterGap))
+        {
+            MarkToMarketDrawdown = runs.Max(run => run.Statistics.MarkToMarketDrawdown),
+            MarkToMarketDrawdownPercent = runs.Max(run => run.Statistics.MarkToMarketDrawdownPercent)
+        };
     }
 
     private async Task<BacktestResult[]> RunWindowsAsync(IReadOnlyList<HistoricalBarDataset> windows, Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory, BacktestSettings settings, CancellationToken cancellationToken)
@@ -133,10 +137,10 @@ public sealed class StrategyValidator(BacktestEngine engine)
         return results;
     }
 
-    private async Task<ValidationReport> JudgeAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, StrategyVariant selected, IReadOnlyList<VariantResult> variants, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
+    private async Task<ValidationReport> JudgeAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, StrategyVariant selected, IReadOnlyList<VariantResult> variants, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken, bool monthlyRestart)
     {
         var runs = await RunWindowsAsync(windows, selected.Factory, settings, cancellationToken).ConfigureAwait(false);
-        return await JudgeRunsAsync(dataset, strategyName, firstTime, windows, runs, selected.Label, variants, null, settings, validation, cancellationToken).ConfigureAwait(false);
+        return await JudgeRunsAsync(dataset, strategyName, firstTime, windows, runs, selected.Label, variants, null, settings, validation, cancellationToken, monthlyRestart ? CapitalReplayMode.IndependentMonthly : CapitalReplayMode.Continuous).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -184,12 +188,12 @@ public sealed class StrategyValidator(BacktestEngine engine)
         }
 
         var labels = string.Join(" | ", folds.Select(fold => fold.SelectedVariant).Distinct());
-        return await JudgeRunsAsync(dataset, strategyName, months[0].Bars[0].Time, testWindows, testRuns, labels, [], folds, settings, validation, cancellationToken).ConfigureAwait(false);
+        return await JudgeRunsAsync(dataset, strategyName, months[0].Bars[0].Time, testWindows, testRuns, labels, [], folds, settings, validation, cancellationToken, CapitalReplayMode.IndependentWalkForward).ConfigureAwait(false);
     }
 
     private static string ServerMonth(HistoricalBarDataset month) => DateTimeOffset.FromUnixTimeSeconds(month.Bars[0].Time).ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
 
-    private async Task<ValidationReport> JudgeRunsAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, IReadOnlyList<BacktestResult> runs, string selectedLabel, IReadOnlyList<VariantResult> variants, IReadOnlyList<WalkForwardFold>? folds, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken)
+    private async Task<ValidationReport> JudgeRunsAsync(HistoricalBarDataset dataset, string strategyName, long firstTime, IReadOnlyList<HistoricalBarDataset> windows, IReadOnlyList<BacktestResult> runs, string selectedLabel, IReadOnlyList<VariantResult> variants, IReadOnlyList<WalkForwardFold>? folds, BacktestSettings settings, ValidationSettings validation, CancellationToken cancellationToken, string capitalMode)
     {
         if (validation.RandomRuns <= 0) throw new ArgumentOutOfRangeException(nameof(validation), "RandomRuns must be positive.");
         if (validation.MinimumBootstrapBlocks < 2) throw new ArgumentOutOfRangeException(nameof(validation), "At least two temporal blocks are required.");
@@ -219,6 +223,11 @@ public sealed class StrategyValidator(BacktestEngine engine)
             if (reasons.Count == 0 && (matched.MedianAverageR is not { } matchedMedian || statistics.AverageR <= matchedMedian || statistics.NetProfit <= matched.MedianNetProfit))
                 reasons.Add("The candidate does not outperform the conditional matched-direction benchmark on both median net profit and mean R, or no matched trades are available.");
             verdict = reasons.Count == 0 ? ValidationVerdict.Edge : ValidationVerdict.NoEdge;
+            if (verdict == ValidationVerdict.Edge && capitalMode != CapitalReplayMode.Continuous)
+            {
+                verdict = ValidationVerdict.Inconclusive;
+                reasons.Add("Independent monthly accounts are diagnostic only; require continuous capital replay before a positive verdict.");
+            }
             if (verdict == ValidationVerdict.Edge) reasons.Add("Research screen passed: profitable after costs, positive temporal-bootstrap interval and better than both random-entry and matched-direction baselines. This is not a promotion or proof of a calibrated null.");
         }
 
@@ -228,6 +237,7 @@ public sealed class StrategyValidator(BacktestEngine engine)
             variants,
             selectedLabel, statistics, interval, benchmark, validation.MinimumTrades, verdict, reasons, folds, validation.Trials, validation.Significance)
         {
+            CapitalMode = capitalMode,
             TemporalBootstrap = temporal,
             MatchedDirection = matched
         };

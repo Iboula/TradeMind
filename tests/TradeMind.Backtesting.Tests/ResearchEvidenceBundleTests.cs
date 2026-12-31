@@ -52,6 +52,13 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
     }
 
     [Fact]
+    public void MonthlyRestartEvidenceCannotBeRegistered()
+    {
+        var candidate = Fixture(monthlyRestart: true);
+        Assert.Throws<InvalidDataException>(() => ResearchEvidenceBundle.Verify(BundlePath, candidate));
+    }
+
+    [Fact]
     public void ReservedManifestIsRejectedBeforeMissingPayloadIsOpened()
     {
         var candidate = Fixture(mixed: true);
@@ -91,7 +98,7 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
         Assert.Throws<IOException>(() => new ResearchEvidenceBundle(BundlePath));
     }
 
-    private ExperimentDefinition Fixture(bool passed = true, int trades = 30, bool mixed = false, bool reservedExternal = false)
+    private ExperimentDefinition Fixture(bool passed = true, int trades = 30, bool mixed = false, bool reservedExternal = false, bool monthlyRestart = false)
     {
         var writer = new ResearchEvidenceBundle(BundlePath);
         using var buffer = new MemoryStream();
@@ -128,7 +135,7 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
         var clock = BrokerServerClock.NewYorkPlusSeven;
         if (reservedExternal)
             writer.Capture("external-kronos", Encoding.UTF8.GetBytes($"{clock.ToUtc(ResearchDataBoundary.ReservedFrom):O},100,101\n"));
-        var execution = new ResearchExecutionEvidence("XAUUSD", Strategy, Variant, Commit, 300, 10, 0, 900, 1, 30, First, Last, clock.Name, true);
+        var execution = new ResearchExecutionEvidence("XAUUSD", Strategy, Variant, Commit, 300, 10, 0, 900, 1, 30, First, Last, clock.Name, monthlyRestart);
         var statistics = new BacktestStatistics(Trades: trades, Wins: trades, Losses: 0, WinRate: 100, NetProfit: 30, GrossProfit: 30,
             GrossLoss: 0, ProfitFactor: null, ExpectancyPerTrade: 1, AverageR: 1, AverageWin: 1, AverageLoss: 0,
             MaximumDrawdown: 0, MaximumDrawdownPercent: 0, MaximumConsecutiveLosses: 0, TotalSpreadCost: 0,
@@ -136,7 +143,7 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
             RejectedSignals: 0, SignalsSkippedAfterGap: 0);
         var cases = new[] { "as tested", "costs doubled", "entry one decision bar later", "settings at 50%", "settings at 150%" }
             .Select(name => new RobustnessCase(name, statistics, passed)).ToArray();
-        var report = new RobustnessReport(Strategy, Variant, "XAUUSD", clock.ToUtc(First), clock.ToUtc(Last), cases, passed);
+        var report = new RobustnessReport(Strategy, Variant, "XAUUSD", clock.ToUtc(First), clock.ToUtc(Last), cases, passed) { CapitalMode = monthlyRestart ? CapitalReplayMode.IndependentMonthly : CapitalReplayMode.Continuous };
         return writer.Finish(execution, Encoding.UTF8.GetBytes(ExperimentIdentity.Serialize(report)));
     }
 

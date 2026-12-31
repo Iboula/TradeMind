@@ -7,7 +7,7 @@ namespace TradeMind.Backtesting.Application.Validation;
 /// <summary>
 /// Robustness of a frozen variant on the research period (spec 013): doubled costs, entry delayed by one
 /// decision bar, and every numeric setting at 50% and 150%. A real edge survives all of them; one that
-/// only exists at its exact settings and costs is most likely luck. Every month restarts from the capital.
+/// only exists at its exact settings and costs is most likely luck. Each stress case is one continuous account simulation with no monthly refill.
 /// </summary>
 public sealed class RobustnessCheck(BacktestEngine engine)
 {
@@ -23,15 +23,12 @@ public sealed class RobustnessCheck(BacktestEngine engine)
         ArgumentNullException.ThrowIfNull(variant);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(doubledCostSettings);
-        var months = StrategyValidator.Months(dataset);
         var cases = new List<RobustnessCase>();
 
         async Task Add(string name, Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory, BacktestSettings caseSettings)
         {
-            var runs = new List<BacktestResult>();
-            foreach (var month in months)
-                runs.Add(await engine.RunAsync(month, factory(month.Bars), caseSettings, cancellationToken).ConfigureAwait(false));
-            var statistics = StrategyValidator.Combine(runs);
+            var result = await engine.RunAsync(dataset, factory(dataset.Bars), caseSettings, cancellationToken).ConfigureAwait(false);
+            var statistics = result.Statistics;
             cases.Add(new RobustnessCase(name, statistics, statistics.Trades > 0 && statistics.NetProfit > 0 && statistics.AverageR > 0));
         }
 
@@ -47,7 +44,7 @@ public sealed class RobustnessCheck(BacktestEngine engine)
         return new RobustnessReport(
             strategyName, variant.Label, dataset.Manifest.Instrument,
             settings.Clock.ToUtc(dataset.Bars[0].Time), settings.Clock.ToUtc(dataset.Bars[^1].Time),
-            cases, variant.Scaled is not null && cases.All(item => item.Passed));
+            cases, variant.Scaled is not null && cases.All(item => item.Passed)) { CapitalMode = CapitalReplayMode.Continuous };
     }
 }
 

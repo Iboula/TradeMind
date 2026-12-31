@@ -120,11 +120,44 @@ public sealed class StrategyValidatorTests
         var single = await validator.ConfirmAsync(Dataset(bars), "always", variant, Settings(), Fast, CancellationToken.None);
         var monthly = await validator.ConfirmAsync(Dataset(bars), "always", variant, Settings(), Fast, CancellationToken.None, monthlyRestart: true);
 
+        Assert.Equal(CapitalReplayMode.Continuous, single.CapitalMode);
+        Assert.Equal(CapitalReplayMode.IndependentMonthly, monthly.CapitalMode);
+        Assert.NotEqual(ValidationVerdict.Edge, monthly.Verdict);
         Assert.Equal(2, StrategyValidator.Months(Dataset(bars)).Count);
         Assert.True(monthly.OutOfSample.Trades > single.OutOfSample.Trades);
         Assert.Equal(monthly.OutOfSample.Trades, monthly.OutOfSample.Losses);
         Assert.Empty(monthly.Variants);
         Assert.Equal(single.InSampleFromUtc, single.OutOfSampleFromUtc);
+    }
+
+    [Fact]
+    public async Task RobustnessUsesOneContinuousAccountAcrossMonths()
+    {
+        var bars = Trend(40 * 1440, turnAt: 0);
+        var dataset = Dataset(bars);
+        var settings = Settings();
+        var variant = new StrategyVariant("always long", _ => new AlwaysStrategy(TradeSide.Long));
+        var expected = await new BacktestEngine().RunAsync(dataset, variant.Factory(bars), settings, CancellationToken.None);
+        var report = await new RobustnessCheck(new BacktestEngine()).RunAsync(dataset, "always", variant, settings, settings, CancellationToken.None);
+
+        Assert.Equal(CapitalReplayMode.Continuous, report.CapitalMode);
+        Assert.Equal(expected.Statistics, report.Cases[0].Statistics);
+        Assert.Equal(expected.Statistics.StartingCapital + expected.Statistics.NetProfit, expected.Statistics.FinalEquity);
+    }
+
+    [Fact]
+    public async Task MarkToMarketCanExposeAnOpenLossThatNeverAppearsInRealizedDrawdown()
+    {
+        var bars = Flat(12);
+        // Entry at bar index 3, then an unrealized loss, followed by a profitable target.
+        bars[4] = bars[4] with { Low = 99950, Close = 99950 };
+        bars[5] = bars[5] with { High = 100250, Close = 100200 };
+        var result = await RunAsync(bars, new ScriptedStrategy((3, new StrategySignal(TradeSide.Long, 100, 200, "test"))));
+        Assert.Single(result.Trades);
+        Assert.True(result.Statistics.NetProfit > 0);
+        Assert.Equal(0m, result.Statistics.MaximumDrawdown);
+        Assert.True(result.Statistics.MarkToMarketDrawdown > 0);
+        Assert.True(result.Statistics.MarkToMarketDrawdownPercent > 0);
     }
 
     private static List<HistoricalBar> Trend(int count, int turnAt)
