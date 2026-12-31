@@ -104,6 +104,8 @@ public sealed record BacktestStatistics(
     /// <summary>Drawdown including open P/L at observed bar closes, not intrabar extremes.</summary>
     public decimal MarkToMarketDrawdown { get; init; }
     public decimal MarkToMarketDrawdownPercent { get; init; }
+    /// <summary>Observed nonterminal decision buckets discarded for missing base bars.</summary>
+    public int IncompleteDecisionBars { get; init; }
 }
 
 /// <summary>A valid chart-level opportunity before position sizing, conditional on the original run being flat.</summary>

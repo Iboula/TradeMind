@@ -1,0 +1,3 @@
+# 031 — Complete decision buckets
+
+Only chronological, unique, aligned base bars are admissible. A completed M15 bucket must contain all 15 M1 (or 3 M5) observations; discard incomplete observed buckets instead of supplying false OHLC to a strategy. Preserve raw observed minutes for exits, gaps and mark-to-market. Keep no-entry-after-gap guard. Count discarded observed nonterminal buckets in statistics, pooled reports and baseline summary. Lookahead checker uses the same base timeframe. This does not fill missing data, independently validate BTC session closures or resolve all indicator state across gaps. No real trading or protected data.

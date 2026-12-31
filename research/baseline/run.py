@@ -140,7 +140,7 @@ def run_batch(plan: dict, output: Path, cli: Path = CLI, execute=subprocess.run)
     output.mkdir(parents=True, exist_ok=False)
     jobs = [{"instrument": symbol, "strategy": family, "status": "pending"}
             for symbol in INSTRUMENTS for family in FAMILIES]
-    summary = {"protocol": "sprint2-baseline-v2", "research_only": True,
+    summary = {"protocol": "sprint3-baseline-v3", "research_only": True,
                "family_status": "incomplete", "family_screen_candidates": [],
                "cli_sha256": build, "plan": plan, "jobs": jobs}
     write_json(output / "summary.json", summary)
@@ -181,10 +181,14 @@ def run_batch(plan: dict, output: Path, cli: Path = CLI, execute=subprocess.run)
                     or (report["verdict"] == "edge" and p_value >= CASE_ALPHA)):
                 raise ValueError("Report does not satisfy the fixed family screening protocol")
             stats = report["out_of_sample"]
+            incomplete = stats["incomplete_decision_bars"]
+            if type(incomplete) is not int or incomplete < 0:
+                raise ValueError("Invalid incomplete decision bucket count")
             job.update(status="completed", verdict=report["verdict"], benchmark_p=str(p_value),
                        family_adjusted_p=str(min(Decimal(1), p_value * FAMILY_SIZE)), variant=report["selected_variant"],
                        trades=stats["trades"], net_profit=stats["net_profit"], average_r=stats["average_r"],
                        mark_to_market_drawdown_percent=stats["mark_to_market_drawdown_percent"],
+                       incomplete_decision_bars=incomplete,
                        report_sha256=sha256(path))
         except (OSError, ValueError, KeyError, TypeError, InvalidOperation, subprocess.SubprocessError) as error:
             job.update(status="failed", error=str(error))
