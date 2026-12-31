@@ -41,6 +41,20 @@ public static class Program
             // Until experiment registration and atomic trial reservations exist, do not open protected data.
             if (command is "holdout" or "forward")
                 throw new ArgumentException("Protected evaluation is temporarily locked until the registered evaluation runner is implemented.");
+            if ((command is "confirm" or "robustness") &&
+                (options.ContainsKey("kronos") || string.Equals(options.GetValueOrDefault("strategy"), "kronos", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("Kronos is diagnostic only until forecast availability and training provenance are verified.");
+            var familySize = Number(options, "research-family-size", 1m);
+            var randomRuns = Number(options, "random-runs", 200m);
+            if (options.ContainsKey("research-family-size") && command != "validate")
+                throw new ArgumentException("--research-family-size is for exploratory validate only.");
+            if (familySize < 1 || familySize > int.MaxValue || familySize != decimal.Truncate(familySize))
+                throw new ArgumentException("Research family size must be a positive integer.");
+            if (randomRuns < 1 || randomRuns >= int.MaxValue || randomRuns != decimal.Truncate(randomRuns))
+                throw new ArgumentException("Random runs must be a positive integer below Int32.MaxValue.");
+            var researchAlpha = 0.05m / familySize;
+            if (familySize > 1 && 1m / (randomRuns + 1m) >= researchAlpha)
+                throw new ArgumentException("Too few random runs for the declared family threshold (minimum attainable p-value must be strictly below alpha).");
             if (options.TryGetValue("holdout-from", out var requestedHoldout) && requestedHoldout != ResearchDataBoundary.ReservedFromDay)
                 throw new ArgumentException($"The reserved period starts on {ResearchDataBoundary.ReservedFromDay}; its boundary cannot be overridden.");
             ResearchEvidenceBundle? evidence = null;
@@ -115,7 +129,8 @@ public static class Program
 
                 var validationSettings = new ValidationSettings(
                     InSampleShare: Number(options, "split", 0.6m),
-                    RandomRuns: (int)Number(options, "random-runs", 200m),
+                    RandomRuns: (int)randomRuns,
+                    Significance: researchAlpha,
                     MinimumTrades: (int)Number(options, "min-trades", 30m));
                 if (command == "robustness")
                 {
@@ -335,6 +350,7 @@ public static class Program
                                  [--capital 300] [--spread <points>] [--commission 0] [--out result.json]
             validate: tunes the strategy's parameter grid on the first 60% (--split), runs the best variant once on the
             rest, and compares it with random entries (--random-runs 200) and a bootstrap interval (--min-trades 30).
+            --research-family-size N: exploratory validate only, random benchmark threshold 0.05/N (not a calibrated null).
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
             --restart monthly (validate or confirm) pools independent refilled accounts; diagnostic only.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; monthly independent accounts, diagnostic only.

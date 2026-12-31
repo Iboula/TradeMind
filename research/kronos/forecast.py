@@ -3,6 +3,10 @@ import argparse
 from bisect import bisect_right
 import hashlib
 import json
+import os
+import re
+import subprocess
+import importlib.metadata
 import time
 import csv
 from datetime import datetime, timedelta, timezone
@@ -21,6 +25,41 @@ def utc(value):
     if result.utcoffset() is None:
         raise ValueError("Explicit timezone required")
     return result.astimezone(timezone.utc)
+
+
+def file_hash(path):
+    with Path(path).open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def require_commit(source, expected):
+    """Refuse a moving or modified source checkout before importing model code."""
+    source = Path(source).resolve()
+    if not re.fullmatch(r"[0-9a-f]{40}", expected):
+        raise ValueError("Expected exact lower-case Git commit SHA")
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
+    if (Path(git("rev-parse", "--show-toplevel")).resolve() != source
+            or git("rev-parse", "HEAD") != expected
+            or git("status", "--porcelain", "--untracked-files=all")):
+        raise ValueError("Kronos source must be a clean checkout at the pinned commit")
+
+
+def snapshot_hash(directory):
+    """Fingerprint exact local artifact file paths and bytes; no model download."""
+    directory = Path(directory).resolve(strict=True)
+    if not directory.is_dir():
+        raise ValueError("Expected local artifact directory")
+    files = sorted(p for p in directory.rglob("*") if p.is_file())
+    if not files:
+        raise ValueError("Empty artifact directory")
+    entries = [[p.relative_to(directory).as_posix(), file_hash(p)] for p in files]
+    return hashlib.sha256(json.dumps(entries, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def require_snapshot(directory, expected):
+    if not re.fullmatch(r"[0-9a-f]{64}", expected) or snapshot_hash(directory) != expected:
+        raise ValueError("Artifact snapshot hash mismatch")
 
 
 def research_manifest(path):
@@ -67,16 +106,30 @@ def main():
     parser.add_argument("end", help="exclusive UTC ISO timestamp with offset")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--model-source", type=Path, required=True, help="reviewed local Kronos source checkout")
+    parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--model-sha256", required=True)
+    parser.add_argument("--tokenizer-dir", type=Path, required=True)
+    parser.add_argument("--tokenizer-sha256", required=True)
     args = parser.parse_args()
     start, end = utc(args.start), utc(args.end)
     if (start >= end or end > UTC_END or start.minute or start.second or start.microsecond
             or end.minute or end.second or end.microsecond or (args.limit is not None and args.limit <= 0)):
         raise ValueError("Invalid forecast interval or limit; reserved period is excluded")
-    if args.output.exists():
-        raise FileExistsError(args.output)
+    provenance = args.output.with_suffix(args.output.suffix + ".provenance.json")
+    if args.output.exists() or provenance.exists():
+        raise FileExistsError("Output or provenance already exists")
     bars_path, point, server_start, server_end = research_manifest(args.manifest)
 
+    manifest_sha = file_hash(args.manifest)
+    payload_sha = file_hash(bars_path)
+    require_commit(args.model_source, args.source_commit)
+    require_snapshot(args.model_dir, args.model_sha256)
+    require_snapshot(args.tokenizer_dir, args.tokenizer_sha256)
+
     # Heavy dependencies and model loading happen only after the research boundary checks.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
     import sys
     import numpy as np
     import pandas as pd
@@ -120,10 +173,11 @@ def main():
     print(f"{len(jobs)} forecasts", flush=True)
 
     from model import Kronos, KronosTokenizer, KronosPredictor
-    tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-2k")
-    model = Kronos.from_pretrained("NeoQuasar/Kronos-mini")
+    tokenizer = KronosTokenizer.from_pretrained(str(args.tokenizer_dir.resolve()))
+    model = Kronos.from_pretrained(str(args.model_dir.resolve()))
     predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
-    began = time.time()
+    began = time.monotonic()
+    batch_timings = []
     with args.output.open("x", newline="") as f:
         w = csv.writer(f)
         w.writerow(["forecast_utc", "last_close", "predicted_close_1h", "predicted_high_1h", "predicted_low_1h"])
@@ -135,13 +189,38 @@ def main():
                 dfs.append(window[["open", "high", "low", "close", "volume"]].reset_index(drop=True))
                 xs.append(pd.Series(window.index.tz_localize(None)))
                 ys.append(pd.Series(pd.date_range(t.tz_localize(None), periods=PRED_LEN, freq="15min")))
+            batch_started = time.monotonic()
             preds = predictor.predict_batch(dfs, xs, ys, pred_len=PRED_LEN, T=1.0, top_p=0.9, sample_count=3, verbose=False)
+            elapsed = time.monotonic() - batch_started
+            batch_timings.append({"first_origin_utc": chunk[0][0].isoformat(), "last_origin_utc": chunk[-1][0].isoformat(),
+                                  "batch_size": len(chunk), "elapsed_seconds": elapsed})
             if len(preds) != len(chunk):
                 raise ValueError("Model returned an incomplete batch")
             for (t, last), p in zip(chunk, preds):
                 w.writerow([t.strftime("%Y-%m-%dT%H:%M:%SZ"), m15["close"].iloc[last], p["close"].iloc[-1], p["high"].max(), p["low"].min()])
             f.flush()
-    print("done", time.time() - began)
+    require_commit(args.model_source, args.source_commit)
+    require_snapshot(args.model_dir, args.model_sha256)
+    require_snapshot(args.tokenizer_dir, args.tokenizer_sha256)
+    if file_hash(args.manifest) != manifest_sha or file_hash(bars_path) != payload_sha:
+        raise ValueError("Research inputs changed during generation")
+    evidence = {
+        "schema_version": 1, "diagnostic_only": True,
+        "availability_verified": False, "training_cutoff_verified": False,
+        "source_commit": args.source_commit, "model_snapshot_sha256": args.model_sha256,
+        "tokenizer_snapshot_sha256": args.tokenizer_sha256, "manifest_sha256": manifest_sha,
+        "payload_sha256": payload_sha, "forecast_sha256": file_hash(args.output),
+        "start_utc": start.isoformat(), "end_utc": end.isoformat(), "forecast_count": len(jobs),
+        "seed": 0, "device": "cpu", "threads": 4, "lookback": LOOKBACK, "prediction_length": PRED_LEN,
+        "sample_count": 3, "temperature": 1.0, "top_p": 0.9,
+        "python": sys.version, "packages": {name: importlib.metadata.version(name)
+            for name in ("torch", "numpy", "pandas", "huggingface_hub", "einops", "safetensors", "tqdm")},
+        "batch_inference_timings": batch_timings
+    }
+    with provenance.open("x", encoding="utf-8") as handle:
+        json.dump(evidence, handle, indent=2)
+        handle.write("\n")
+    print("done", time.monotonic() - began)
 
 
 if __name__ == "__main__":

@@ -1,16 +1,17 @@
-# Kronos forecasts (spec 014 / 027)
+# Kronos research diagnostics (spec 014 / 027 / 028)
 
-Research diagnostics only. The historical output format represents the forecast origin, not independently measured publication/compute availability. The C# reader still treats that origin as immediately available. Do not treat these forecasts or any resulting P&L as promotion evidence. The training cutoff, model/tokenizer revisions, source commit and full environment need to be independently established before confirmation.
+Kronos remains **diagnostic only**: training cutoff and real-time availability are unverified. The CLI refuses Kronos confirmation and robustness (including registration evidence) until those gaps are resolved. Legacy forecasts have an origin timestamp, not verified availability. The producer now makes provenance explicit; measured offline batch inference duration is not a live latency measurement or a causal entry timestamp.
 
-The generator now requires a BTCUSD demo M1 manifest, a verified payload, actual point size and contiguous complete M15 input windows. It refuses manifests spanning the reserved period before opening their payload, rejects disordered, duplicate or out-of-range M1 timestamps, excludes DST-ambiguous server times and does not overwrite outputs. New York+7 is an assumption inherited from the research engine; verify it for the actual broker. No real MT5 connection is needed.
-
-Example (use only separately exported research data):
+Use a clean reviewed local source checkout and separately reviewed local model and tokenizer directories (no downloads by the generator). Record the exact Git commit and independently approved artifact fingerprints. To compute the deterministic file-path/content fingerprint for inspection:
 ```sh
-python research/kronos/forecast.py data/mt5/BTCUSD_M1_20250101_20260901.manifest.json data/kronos_v2.csv 2025-10-01T00:00:00Z 2026-08-31T21:00:00Z --model-source /path/to/reviewed/Kronos
+python -c "import sys; sys.path.insert(0,'research/kronos'); import forecast; print(forecast.snapshot_hash(sys.argv[1]))" /path/to/artifact
 ```
 
-Requires Python 3.11+, torch, numpy, pandas, einops, huggingface_hub, safetensors, tqdm and the reviewed local Kronos source. The current generator still resolves NeoQuasar/Kronos-mini and NeoQuasar/Kronos-Tokenizer-2k by model name (not pinned), and should not be used as confirmatory evidence. No model download or inference is performed by CI.
+Then run using actual approved values (replace placeholders):
+```sh
+python research/kronos/forecast.py data/mt5/BTCUSD_M1_20250101_20260901.manifest.json data/kronos_v3.csv 2025-10-01T00:00:00Z 2026-08-31T21:00:00Z --model-source /path/to/Kronos --source-commit <40hex> --model-dir /path/to/model --model-sha256 <64hex> --tokenizer-dir /path/to/tokenizer --tokenizer-sha256 <64hex>
+```
 
-Run offline unit tests: `python -m unittest discover -s research/kronos -p 'test_*.py'`.
+The output sidecar (.provenance.json) contains source/artifact hashes, input/output hashes, settings, dependency versions, and batch compute durations. Discard a CSV without a complete matching sidecar. A hash is a content identity, not proof of model origin, training cutoff, or reproducibility across hardware. Verify the model release and broker New York+7 convention separately. No model inference in CI. Python 3.11+, torch, numpy, pandas, einops, huggingface_hub, safetensors, tqdm required for generation. Offline regression tests: `python -m unittest discover -s research/kronos -p 'test_*.py'`.
 
-The old unverified forecasts and old SMT/ICT results are not directly comparable with the stricter implementation; rerun all candidates and retain failures. No real trades or reserved-period experiments.
+Next: version the forecast contract with origin, availability and expiry; measure end-to-end latency or preregister a defensible replay delay, then compare predicted price to price at execution. Until then never treat the origin as availability for a confirmatory test.
