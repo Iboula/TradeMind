@@ -2,6 +2,16 @@
 
 The 2026-12-29 diagnostic used independently refilled monthly accounts. The new matrix is an exploratory rerun using continuous capital on each out-of-sample window. It does not reproduce the old walk-forward methodology or establish a clean holdout.
 
+## Operator quick start (Windows, from repository root)
+
+Activate the installed MT5 data-service virtual environment, open your VT Markets **demo** terminal, and choose a new directory. The following example uses 100 in the actual demo account currency for **simulation**, not a live account balance or recommendation:
+```powershell
+python research/baseline/collect_vtmarkets.py --output data/vtmarkets/research-001 --capital 100
+```
+Requires the `trademind-mt5` entry point on PATH and .NET 9 SDK. The collector runs only specifications, M1 export and data-quality audit, with no `--allow-partial` and no backtest. It writes `collection.json`, per-market logs, market manifest/payload/spec, quality reports and (unless a quality report fails) an incomplete `plan.local.json` in that directory. A review exit (4) requires manual examination; a failed quality report yields no plan. The p99 in the inventory is the observed **bar** spread, not a verified executable cost. A human must enter defensible spread and documented round-trip commission in the actual currency; the unpriced plan is deliberately refused by the backtest. See the detailed process below. After review, use the generated plan path instead of the example. Share the inventory and quality reports first; never share account credentials or commit broker data.
+
+## Detailed manual process
+
 1. On the Windows demo MT5 machine export **separate** GOLD and BTC M1 files for 2025-01-01 through 2026-09-01 exclusive, plus actual symbol specs. Use VT Markets demo, exact MT5 symbol `XAUUSD-VIP` for instrument `XAUUSD`, and `BTCUSD` for instrument `BTCUSD`. Use the same demo server for both exports and their specs. The server name is taken from the actual terminal; matching labels alone do not independently attest broker identity. Record commission per lot round trip in the actual account currency; no real account or order. Export using the existing read-only MT5 service. Never use a file extending into the reserved period.
 Example export commands from an activated read-only MT5 service on Windows (choose the output directory as documented in its README):
 ```powershell
