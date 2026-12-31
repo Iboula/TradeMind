@@ -1,0 +1,3 @@
+# 030 — VT Markets research collection
+
+Use existing demo-only Python MT5 export and .NET market history quality tools to collect the two exact symbol datasets, M1 2025-01-01 to 2026-09-01 exclusive, in a new ignored directory. Never enable partial exports, connect to a real account, request a protected date range or execute a backtest/order in the collector. Verify metadata, matching demo source/point and hashes before quality checks. Preserve logs and inventory with costs and quality review outstanding. Require an explicit simulated capital and derive account currency from specs; never infer commission or spread from placeholder settings. No real data or model calls in CI.
