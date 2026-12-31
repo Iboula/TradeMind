@@ -76,6 +76,23 @@ public sealed class TerminalBridgeTests
     }
 
     [Fact]
+    public async Task Repeated_demo_polls_preserve_advertised_capabilities_but_explicit_revocation_removes_them()
+    {
+        await using var factory = new TerminalBridgeFactory();
+        using var client = factory.CreateClient();
+        await RegisterDemoAgentAsync(client);
+        await PollAgentAsync(client);
+        var handshake = await SendSignedAsync<TerminalHandshakeResponse>(client, HttpMethod.Post, "/terminal/v1/handshake", "{\"protocolVersion\":\"1.0\"}");
+        Assert.True(handshake.Body.Success);
+        Assert.Contains("demo.market.write.stops", handshake.Body.Capabilities);
+
+        await RegisterLegacyDemoAgentAsync(client);
+        var downgraded = await SendSignedAsync<TerminalHandshakeResponse>(client, HttpMethod.Post, "/terminal/v1/handshake", "{\"protocolVersion\":\"1.0\"}");
+        Assert.True(downgraded.Body.Success);
+        Assert.DoesNotContain("demo.market.write.stops", downgraded.Body.Capabilities);
+    }
+
+    [Fact]
     public async Task Read_command_round_trips_through_the_agent_without_exposing_credentials()
     {
         await using var factory = new TerminalBridgeFactory();
@@ -83,13 +100,8 @@ public sealed class TerminalBridgeTests
         await RegisterDemoAgentAsync(client);
 
         var executeTask = SendSignedAsync<TerminalExecuteResponse>(client, HttpMethod.Post, "/terminal/v1/execute", "{\"command\":\"get-account\",\"fields\":{}}");
-        AgentPollResponse? poll = null;
-        for (var attempt = 0; attempt < 20 && poll?.Command is null; attempt++)
-        {
-            poll = await PollAgentAsync(client);
-            if (poll.Command is null) await Task.Delay(25);
-        }
-        var command = poll?.Command ?? throw new InvalidOperationException("The terminal agent did not receive the queued command.");
+        var poll = await PollUntilCommandAsync(client, executeTask);
+        var command = poll.Command!;
         Assert.Equal("get-account", command.Command);
 
         await SendAgentResultAsync(client, "/terminal/v1/agent/result", new AgentResultRequest(command.Id, true, "ACCOUNT", "Account returned", new Dictionary<string, string> { ["items"] = "[]" }));
@@ -213,7 +225,7 @@ public sealed class TerminalBridgeTests
             ["time_in_force"] = "Day"
         };
         var executeTask = SendSignedAsync<TerminalExecuteResponse>(client, HttpMethod.Post, "/terminal/v1/execute", JsonSerializer.Serialize(new { command = "submit-order", fields }));
-        var poll = await PollUntilCommandAsync(client);
+        var poll = await PollUntilCommandAsync(client, executeTask);
         Assert.Equal("submit-order", poll.Command!.Command);
 
         await SendAgentResultAsync(client, "/terminal/v1/agent/result", new AgentResultRequest(poll.Command.Id, true, "ORDER_SUBMITTED", "Demo order accepted", new Dictionary<string, string> { ["order"] = "{}" }));
@@ -294,7 +306,7 @@ public sealed class TerminalBridgeTests
 
     private static async Task RegisterDemoAgentAsync(HttpClient client)
     {
-        var response = await PostAgentAsync(client, "/terminal/v1/agent/poll", new AgentPollRequest("1.0", "MT5", 6090, "x64", true, "Demo", true, false, "demo-account", ["account.read", "instrument.read", "orders.read", "positions.read", "demo.market.write", "demo.market.write.stops"]));
+        var response = await PollAgentAsync(client);
         Assert.True(response.Success);
     }
 
@@ -304,18 +316,28 @@ public sealed class TerminalBridgeTests
         Assert.True(response.Success);
     }
 
-    private static async Task<AgentPollResponse> PollAgentAsync(HttpClient client) => await PostAgentAsync(client, "/terminal/v1/agent/poll", new AgentPollRequest("1.0", "MT5", 6090, "x64", true, "Demo", true, false, "demo-account", []));
+    // Each poll replaces the snapshot, so a registered agent must advertise its current capabilities every time.
+    private static async Task<AgentPollResponse> PollAgentAsync(HttpClient client) => await PostAgentAsync(client, "/terminal/v1/agent/poll", new AgentPollRequest("1.0", "MT5", 6090, "x64", true, "Demo", true, false, "demo-account", ["account.read", "instrument.read", "orders.read", "positions.read", "demo.market.write", "demo.market.write.stops"]));
 
-    private static async Task<AgentPollResponse> PollUntilCommandAsync(HttpClient client)
+    private static async Task<AgentPollResponse> PollUntilCommandAsync(HttpClient client, Task<SignedResponse<TerminalExecuteResponse>> executeTask)
     {
-        for (var attempt = 0; attempt < 20; attempt++)
+        // Allow for a loaded CI runner, but fail immediately if the endpoint rejects the command.
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (elapsed.Elapsed < TimeSpan.FromSeconds(5))
         {
+            if (executeTask.IsCompleted)
+            {
+                var result = await executeTask;
+                throw new InvalidOperationException($"The terminal execute request completed before the agent received a command: {result.StatusCode}, {result.Body.Code}.");
+            }
+
             var response = await PollAgentAsync(client);
+            Assert.True(response.Success, response.Code);
             if (response.Command is not null) return response;
-            await Task.Delay(25);
+            await Task.WhenAny(executeTask, Task.Delay(25));
         }
 
-        throw new InvalidOperationException("The terminal agent did not receive the queued command.");
+        throw new InvalidOperationException("The terminal agent did not receive the queued command within five seconds.");
     }
 
     private static async Task<AgentPollResponse> PostAgentAsync(HttpClient client, string path, AgentPollRequest request)
