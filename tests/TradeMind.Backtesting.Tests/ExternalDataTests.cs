@@ -125,11 +125,14 @@ public sealed class ExternalDataTests
         bars[39] = bars[39] with { Open = 100050, Low = 99800, Close = 99850 };
         var context = new StrategyContext(0.01m, 900, false);
 
-        var unconfirmed = new SmtDivergenceStrategy(Range(40), lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
+        static List<HistoricalBar> Minutes(List<HistoricalBar> decisionBars) =>
+            [.. decisionBars.SelectMany(bar => Enumerable.Range(0, 15).Select(i => bar with { Time = bar.Time + i * 60L }))];
+
+        var unconfirmed = new SmtDivergenceStrategy(Minutes(Range(40)), lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
         var confirmedReference = Range(40);
         confirmedReference[38] = confirmedReference[38] with { High = 100300 };
-        var confirmed = new SmtDivergenceStrategy(confirmedReference, lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
-        var missingReference = new SmtDivergenceStrategy(Range(30), lookback: 20, window: 2).OnBarClose(bars, context);
+        var confirmed = new SmtDivergenceStrategy(Minutes(confirmedReference), lookback: 20, window: 2, targetR: 2m, bufferAtr: 0m).OnBarClose(bars, context);
+        var missingReference = new SmtDivergenceStrategy(Minutes(Range(30)), lookback: 20, window: 2).OnBarClose(bars, context);
 
         Assert.Equal(TradeSide.Short, unconfirmed!.Side);
         Assert.Equal(100300 - 99850, unconfirmed.StopPoints);
@@ -138,6 +141,16 @@ public sealed class ExternalDataTests
         Assert.Equal(98950L, unconfirmed.AbsoluteTargetPrice);
         Assert.Null(confirmed); // both markets made the new high: no divergence
         Assert.Null(missingReference);
+
+        var partial = Minutes(Range(40));
+        partial.RemoveAt(38 * 15 + 7); // missing minute in the reference sweep window
+        Assert.Null(new SmtDivergenceStrategy(partial, lookback: 20, window: 2).OnBarClose(bars, context));
+        var duplicate = Minutes(Range(40));
+        duplicate[38 * 15 + 7] = duplicate[38 * 15 + 6]; // same count, missing minute hidden by duplicate
+        Assert.Null(new SmtDivergenceStrategy(duplicate, lookback: 20, window: 2).OnBarClose(bars, context));
+        var future = Minutes(Range(41));
+        future[^1] = future[^1] with { High = 999999 };
+        Assert.NotNull(new SmtDivergenceStrategy(future, lookback: 20, window: 2).OnBarClose(bars, context));
     }
 
     [Fact]
@@ -174,5 +187,13 @@ public sealed class ExternalDataTests
         Assert.Equal(290, signal.TargetPoints);   // opposite liquidity: the Asian low
         Assert.Equal(price - 10 + signal.StopPoints, signal.AbsoluteStopPrice);
         Assert.Equal(price - 300, signal.AbsoluteTargetPrice);
+
+        // A bar entirely above the Fibonacci zone is not a retracement into that zone.
+        var outside = bars.ToList();
+        outside[^1] = outside[^1] with { Open = price + 30, Low = price + 30, High = price + 50, Close = price + 40 };
+        var strict = new IctLiquiditySweepStrategy(displacementAtr: 1m, expiryBars: 16);
+        for (var count = 1; count <= outside.Count; count++)
+            Assert.Null(strict.OnBarClose(outside[..count], context));
+
     }
 }

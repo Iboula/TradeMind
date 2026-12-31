@@ -247,13 +247,18 @@ public sealed class KronosForecastStrategy(TimedSeries forecasts, decimal thresh
 public sealed class SmtDivergenceStrategy(IReadOnlyList<HistoricalBar> referenceMinuteBars, bool inverse = false, int lookback = 20, int window = 3, decimal targetR = 2m, decimal bufferAtr = 0.1m) : IBarStrategy
 {
     private Dictionary<long, (long High, long Low)>? reference;
+    private int referenceTimeframe;
 
     public string Name => $"smt-divergence(lookback={lookback}, window={window}, target={targetR}R{(inverse ? ", inverse correlation" : "")})";
 
     public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
     {
         if (context.PositionOpen || history.Count < lookback + window + 15) return null;
-        reference ??= Aggregate(referenceMinuteBars, context.DecisionTimeframeSeconds);
+        if (reference is null || referenceTimeframe != context.DecisionTimeframeSeconds)
+        {
+            reference = Aggregate(referenceMinuteBars, context.DecisionTimeframeSeconds);
+            referenceTimeframe = context.DecisionTimeframeSeconds;
+        }
         var count = history.Count;
         var current = history[^1];
 
@@ -311,13 +316,45 @@ public sealed class SmtDivergenceStrategy(IReadOnlyList<HistoricalBar> reference
 
     private static Dictionary<long, (long High, long Low)> Aggregate(IReadOnlyList<HistoricalBar> bars, int seconds)
     {
+        if (seconds < 60 || seconds % 60 != 0)
+            throw new ArgumentOutOfRangeException(nameof(seconds), "SMT requires a whole-minute decision timeframe.");
+
         var result = new Dictionary<long, (long High, long Low)>();
-        foreach (var bar in bars)
+        // A single M1 observation is not a complete M15 candle. Missing or duplicate minutes
+        // could otherwise hide a reference sweep and manufacture a divergence.
+        long? bucket = null;
+        long previous = long.MinValue, high = long.MinValue, low = long.MaxValue;
+        var count = 0;
+        var valid = true;
+        void Finish()
         {
-            var start = bar.Time - (bar.Time % seconds);
-            result[start] = result.TryGetValue(start, out var range) ? (Math.Max(range.High, bar.High), Math.Min(range.Low, bar.Low)) : (bar.High, bar.Low);
+            if (bucket is { } start && valid && count == seconds / 60)
+                result.Add(start, (high, low));
         }
 
+        foreach (var bar in bars)
+        {
+            if (bar.Time < previous)
+                throw new ArgumentException("SMT reference minutes must be chronological.", nameof(bars));
+            var start = bar.Time - (bar.Time % seconds);
+            if (bucket != start)
+            {
+                Finish();
+                bucket = start;
+                count = 0;
+                valid = true;
+                high = long.MinValue;
+                low = long.MaxValue;
+            }
+
+            if (bar.Time % 60 != 0 || bar.Time == previous) valid = false;
+            count++;
+            high = Math.Max(high, bar.High);
+            low = Math.Min(low, bar.Low);
+            previous = bar.Time;
+        }
+
+        Finish();
         return result;
     }
 }
@@ -413,7 +450,7 @@ public sealed class IctLiquiditySweepStrategy(decimal displacementAtr = 1m, int 
     private sealed class Side(bool selling)
     {
         private int stage; // 0 waiting for a sweep, 1 swept, 2 injected (waiting for the retracement)
-        private long day, extreme, structure, legEnd, zoneLow, target;
+        private long day, extreme, structure, legEnd, zoneLow, zoneHigh, target;
         private int barsInStage;
 
         public void Reset() => stage = 0;
@@ -463,12 +500,15 @@ public sealed class IctLiquiditySweepStrategy(decimal displacementAtr = 1m, int 
                         var range = extreme - legEnd;
                         if (range <= 0) { stage = 0; return null; }
                         zoneLow = legEnd + (long)Math.Round(range * 0.618m);
-                        var zoneHigh = legEnd + (long)Math.Round(range * 0.786m);
+                        zoneHigh = legEnd + (long)Math.Round(range * 0.786m);
                         // Order block: the last bar that moved with the sweep (up for a sell) before the injection.
                         HistoricalBar? block = null;
                         for (var index = history.Count - 2; index >= Math.Max(0, history.Count - 2 - expiryBars); index--)
                             if (C(history[index]) > O(history[index])) { block = history[index]; break; }
                         if (block is null || H(block.Value) < zoneLow || L(block.Value) > zoneHigh || C(bar) <= target) { stage = 0; return null; }
+                        // Require a real touch of the intersection, not just any price above 61.8%.
+                        zoneLow = Math.Max(zoneLow, L(block.Value));
+                        zoneHigh = Math.Min(zoneHigh, H(block.Value));
                         stage = 2;
                         barsInStage = 0;
                     }
@@ -476,7 +516,7 @@ public sealed class IctLiquiditySweepStrategy(decimal displacementAtr = 1m, int 
                     return null;
                 default:
                     if (++barsInStage > expiryBars || H(bar) > extreme) { stage = 0; return null; }
-                    if (H(bar) < zoneLow || C(bar) >= extreme) return null;
+                    if (H(bar) < zoneLow || L(bar) > zoneHigh || C(bar) >= extreme) return null;
                     stage = 0;
                     var buffer = (long)Math.Ceiling(atr * 0.1m);
                     var stop = extreme - C(bar) + buffer;
