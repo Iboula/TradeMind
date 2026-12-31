@@ -1,0 +1,19 @@
+# 036 — Prospective signal statistical kernel (draft, synthetic only)
+
+## Story
+As a research reviewer, I want an independently testable implementation of the fixed spec 035 statistical decision rule before any collection/evaluation is activated. I do not want access to reserved historical data or any new MT5 or order capability.
+
+## Acceptance criteria
+- Exactly the two frozen identities from spec 035; both reported or no result. Date-only server-day input, fixed 182-day Monday-aligned interval, ordered unique nonempty daily rows, bounded disjoint count and minimum frozen spread floor, integer price points. No automatic rounding of future source data.
+- Include all 26 calendar weeks, even inactive, in 13 consecutive nonoverlapping blocks. Aggregate 2x costs before inference and use observation-weighted net points (not average of weekly means).
+- At least 100 observations and 20 active weeks per hypothesis. Sample 13 full blocks with replacement 20,000 times with seed 20261231 reset per hypothesis; report omitted zero-denominator draws and require at least 19,000 valid draws. Lower order statistic floor((valid draws - 1)/40). Compute pooled ratios exactly before the order statistic and strict sign tests. Remove the highest positive-sum week, earliest in a tie. Require strictly positive mean, lower bound and remaining mean. Explicit inconclusive statuses; no promotion.
+- No files opened by the kernel, no command entry point, no integration with historical CLI, ExperimentJournal, MT5, order execution, or risk engine. Test only synthetic daily inputs. Output explicitly states that registration, quality and end date are not verified and execution is unauthorized. A positive kernel threshold is not a confirmed edge.
+
+## Trust boundary and blocking work
+Day rows are sufficient statistics, not evidence of a complete study. An absent day can be an inactive day or missing data: the kernel cannot distinguish. No claim of prospective validation is possible from its output alone. Before registration, an independent review must freeze and verify:
+1. Exact M1 collection/quality protocol (VTMarkets-Demo symbols, UTC/server-time mapping and offset transitions, session calendar, missing/repeated minutes, no partial decision candles, bid/ask source and point scale, immutable payload and manifests). Include a coverage ledger for every calendar day, not only signal days. Material unresolved missing data or contract/cost changes must invalidate the study, not turn into zero observations.
+2. An upstream extractor pinned to the exact strategy implementations and audit semantics, cold-starting on the full fixed interval, with no historical split, no outside-window warmup, no future access at decision time, fixed horizons, stale/gap/cross-day exclusions, validated greedy disjoint accounting and side-specific spread proxy. Never reinterpret stops/targets as executed trades.
+3. Independent approval and timestamped anchor of the final plan, extractor, kernel, data protocol and pinned runtime before the start. If missed, issue a fresh future-only proposal. At the end require verified complete original data, costs and coverage, independently verify the anchor, and use a one-shot sealed report; no interim scores. Do not add an override to the existing protected runner.
+4. Independent quantitative review of bootstrap assumptions (13 blocks, dependence, small-sample uncertainty, two nominal tests); no guaranteed coverage or executable profitability. Follow-up real-world sizing, margin, costs and paper validation remain separate and unauthorized by this PR.
+
+The draft date, costs and hypotheses are not changed here. The pure kernel has no end-date gate by design because it is an internal testable component; it must not be invoked on actual outcomes until the workflow above is implemented and independently reviewed.
