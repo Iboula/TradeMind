@@ -78,6 +78,54 @@ public sealed class ResearchDataBoundaryTests
         finally { directory.Delete(true); }
     }
 
+    [Theory]
+    [InlineData("validate", "16", "200")]
+    [InlineData("validate", "0", "999")]
+    [InlineData("validate", "1.5", "999")]
+    [InlineData("confirm", "16", "999")]
+    public async Task InvalidFamilyProtocolRefusedBeforeDataRead(string command, string size, string runs)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "invalid.manifest.json");
+            File.WriteAllText(path, "not a manifest");
+            Assert.Equal(1, await TradeMind.Backtesting.Cli.Program.Main([command, "--bars", path, "--spec", "unused.json",
+                "--research-family-size", size, "--random-runs", runs]));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task ValidFamilyProtocolReachesManifestValidation()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "invalid.manifest.json");
+            File.WriteAllText(path, "not a manifest");
+            Assert.Equal(2, await TradeMind.Backtesting.Cli.Program.Main(["validate", "--bars", path, "--spec", "unused.json",
+                "--research-family-size", "16", "--random-runs", "999"]));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("confirm")]
+    [InlineData("robustness")]
+    public async Task KronosCannotEnterConfirmationOrRegistrationEvidence(string command)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "invalid.manifest.json");
+            File.WriteAllText(path, "not a manifest");
+            Assert.Equal(1, await TradeMind.Backtesting.Cli.Program.Main([command, "--bars", path, "--spec", "unused.json",
+                "--strategy", "kronos", "--kronos", "legacy.csv"]));
+        }
+        finally { directory.Delete(true); }
+    }
+
     private static string WriteManifest(string directory, long end, long? rowTime)
     {
         var hash = new string('0', 64);

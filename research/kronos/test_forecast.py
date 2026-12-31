@@ -28,6 +28,25 @@ class KronosCausalityTests(unittest.TestCase):
     def write(self):
         self.manifest.write_text(json.dumps(self.metadata), encoding="utf-8")
 
+    def test_snapshot_pin_detects_file_and_path_changes(self):
+        directory = self.root / "model"
+        directory.mkdir()
+        artifact = directory / "weights"
+        artifact.write_bytes(b"weights")
+        digest = forecast.snapshot_hash(directory)
+        forecast.require_snapshot(directory, digest)
+        artifact.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "snapshot hash mismatch"):
+            forecast.require_snapshot(directory, digest)
+        artifact.write_bytes(b"weights")
+        artifact.rename(directory / "other")
+        with self.assertRaisesRegex(ValueError, "snapshot hash mismatch"):
+            forecast.require_snapshot(directory, digest)
+
+    def test_source_pin_refuses_non_commit_before_git(self):
+        with self.assertRaisesRegex(ValueError, "exact lower-case Git commit"):
+            forecast.require_commit(self.root, "main")
+
     def test_manifest_uses_actual_point_and_refuses_tampering(self):
         self.write()
         payload, point, _, _ = forecast.research_manifest(self.manifest)

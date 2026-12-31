@@ -74,6 +74,8 @@ class BaselineTests(unittest.TestCase):
             calls.append(command)
             self.assertEqual(command[2], "validate")
             self.assertNotIn("--restart", command)
+            self.assertEqual(command[command.index("--research-family-size") + 1], "16")
+            self.assertEqual(command[command.index("--random-runs") + 1], "999")
             family = command[command.index("--strategy") + 1]
             symbol = Path(command[command.index("--bars") + 1]).name.split(".")[0]
             if family == "ict-liquidity":
@@ -81,6 +83,7 @@ class BaselineTests(unittest.TestCase):
             path = Path(command[command.index("--out") + 1])
             self.write(path, {"instrument": symbol, "strategy": family, "capital_mode": "continuous",
                               "verdict": "no_edge", "selected_variant": "synthetic",
+                              "significance": 0.003125, "benchmark": {"runs": 999, "p_value_average_r": 0.04},
                               "out_of_sample": {"trades": 30, "net_profit": -3, "average_r": -0.1,
                                                 "mark_to_market_drawdown_percent": 2}})
             return SimpleNamespace(returncode=7)
@@ -88,7 +91,10 @@ class BaselineTests(unittest.TestCase):
         output = self.root / "out"
         self.assertEqual(run.run_batch(plan, output, self.cli, fake), 1)
         self.assertEqual(len(calls), 16)
-        jobs = run.document(output / "summary.json")["jobs"]
+        summary = run.document(output / "summary.json")
+        self.assertEqual(summary["family_status"], "incomplete")
+        self.assertEqual(summary["family_screen_candidates"], [])
+        jobs = summary["jobs"]
         self.assertEqual(len(jobs), 16)
         self.assertEqual(sum(job["status"] == "completed" for job in jobs), 14)
         self.assertEqual(sum(job["status"] == "failed" for job in jobs), 2)
@@ -108,6 +114,36 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(run.run_batch(plan, output, self.cli, fake), 1)
         self.assertEqual(len(calls), 8)
         self.assertTrue(all("XAUUSD" in command[command.index("--bars") + 1] for command in calls))
+
+    def test_family_threshold_and_report_verification(self):
+        plan = run.preflight(self.plan_path)
+        self.assertEqual(plan["case_alpha"], "0.003125")
+        self.assertGreater(1 / 201, float(run.CASE_ALPHA))
+        self.assertLess(1 / 1000, float(run.CASE_ALPHA))
+
+        def fake_report(p, alpha):
+            def fake(command, **kwargs):
+                path = Path(command[command.index("--out") + 1])
+                symbol = Path(command[command.index("--bars") + 1]).name.split(".")[0]
+                self.write(path, {"instrument": symbol, "strategy": command[command.index("--strategy") + 1],
+                                  "capital_mode": "continuous", "verdict": "edge", "selected_variant": "synthetic",
+                                  "significance": alpha, "benchmark": {"runs": 999, "p_value_average_r": p},
+                                  "out_of_sample": {"trades": 30, "net_profit": 3, "average_r": 0.1,
+                                                    "mark_to_market_drawdown_percent": 2}})
+                return SimpleNamespace(returncode=0)
+            return fake
+
+        for label, p, alpha in [("old", 0.001, 0.05), ("too_high", 0.004, 0.003125),
+                                ("impossible", 0, 0.003125)]:
+            path = self.root / label
+            self.assertEqual(run.run_batch(plan, path, self.cli, fake_report(p, alpha)), 1)
+            self.assertEqual(run.document(path / "summary.json")["family_screen_candidates"], [])
+        path = self.root / "valid"
+        self.assertEqual(run.run_batch(plan, path, self.cli, fake_report(0.002, 0.003125)), 0)
+        summary = run.document(path / "summary.json")
+        self.assertEqual(summary["family_status"], "complete")
+        self.assertEqual(len(summary["family_screen_candidates"]), 16)
+        self.assertEqual(summary["jobs"][0]["family_adjusted_p"], "0.032")
 
     def test_legacy_report_is_refused(self):
         plan = run.preflight(self.plan_path)

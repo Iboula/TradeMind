@@ -15,6 +15,10 @@ FAMILIES = ("donchian", "opening-range", "ema-pullback", "squeeze-breakout",
 INSTRUMENTS = ("XAUUSD", "BTCUSD")
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 END = datetime(2026, 9, 1, tzinfo=timezone.utc)
+FAMILY_SIZE = len(FAMILIES) * len(INSTRUMENTS)
+FAMILY_ALPHA = Decimal("0.05")
+CASE_ALPHA = FAMILY_ALPHA / FAMILY_SIZE
+RANDOM_RUNS = 999
 VERDICTS = {0: "edge", 7: "no_edge", 8: "inconclusive"}
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "src/TradeMind.Backtesting.Cli/bin/Release/net9.0/trademind-backtest.dll"
@@ -102,7 +106,8 @@ def preflight(plan_path: Path) -> dict:
         verify_inputs(item)
     return {"account_currency": currency, "capital": capital, "markets": prepared,
             "research_from": START.date().isoformat(), "research_to_exclusive": END.date().isoformat(),
-            "families": list(FAMILIES), "split": "0.6", "timeframe": 15, "random_runs": 200, "minimum_trades": 30}
+            "families": list(FAMILIES), "split": "0.6", "timeframe": 15, "random_runs": RANDOM_RUNS, "minimum_trades": 30,
+            "family_size": FAMILY_SIZE, "family_alpha": str(FAMILY_ALPHA), "case_alpha": str(CASE_ALPHA)}
 
 
 def verify_inputs(item: dict) -> None:
@@ -119,12 +124,16 @@ def write_json(path: Path, value: dict) -> None:
 
 def run_batch(plan: dict, output: Path, cli: Path = CLI, execute=subprocess.run) -> int:
     """Persist all job statuses, including refusal, timeout and missing result. No selective reruns."""
+    if (plan["family_size"] != FAMILY_SIZE or plan["random_runs"] != RANDOM_RUNS
+            or Decimal(plan["case_alpha"]) != CASE_ALPHA or Decimal(plan["family_alpha"]) != FAMILY_ALPHA):
+        raise ValueError("Fixed family screening protocol required")
     cli = cli.resolve()
     build = sha256(cli)
     output.mkdir(parents=True, exist_ok=False)
     jobs = [{"instrument": symbol, "strategy": family, "status": "pending"}
             for symbol in INSTRUMENTS for family in FAMILIES]
-    summary = {"protocol": "sprint2-baseline-v1", "research_only": True,
+    summary = {"protocol": "sprint2-baseline-v2", "research_only": True,
+               "family_status": "incomplete", "family_screen_candidates": [],
                "cli_sha256": build, "plan": plan, "jobs": jobs}
     write_json(output / "summary.json", summary)
     for job in jobs:
@@ -135,7 +144,7 @@ def run_batch(plan: dict, output: Path, cli: Path = CLI, execute=subprocess.run)
                    "--strategy", family, "--capital", plan["capital"], "--spread", str(source["spread_points"]),
                    "--commission", source["commission_per_lot"], "--timeframe", str(plan["timeframe"]),
                    "--split", plan["split"], "--random-runs", str(plan["random_runs"]),
-                   "--min-trades", str(plan["minimum_trades"]), "--out", str(path.resolve())]
+                   "--research-family-size", str(FAMILY_SIZE), "--min-trades", str(plan["minimum_trades"]), "--out", str(path.resolve())]
         job["command"] = command
         job["status"] = "running"
         write_json(output / "summary.json", summary)
@@ -156,15 +165,29 @@ def run_batch(plan: dict, output: Path, cli: Path = CLI, execute=subprocess.run)
                     or report["capital_mode"] != "continuous"
                     or report["verdict"] != VERDICTS[result.returncode]):
                 raise ValueError("Report identity, verdict or capital mode mismatch")
+            benchmark = report["benchmark"]
+            alpha = Decimal(str(report["significance"]))
+            p_value = Decimal(str(benchmark["p_value_average_r"]))
+            if (alpha != CASE_ALPHA or benchmark["runs"] != RANDOM_RUNS
+                    or not p_value.is_finite() or not Decimal(1) / (RANDOM_RUNS + 1) <= p_value <= 1
+                    or (report["verdict"] == "edge" and p_value >= CASE_ALPHA)):
+                raise ValueError("Report does not satisfy the fixed family screening protocol")
             stats = report["out_of_sample"]
-            job.update(status="completed", verdict=report["verdict"], variant=report["selected_variant"],
+            job.update(status="completed", verdict=report["verdict"], benchmark_p=str(p_value),
+                       family_adjusted_p=str(min(Decimal(1), p_value * FAMILY_SIZE)), variant=report["selected_variant"],
                        trades=stats["trades"], net_profit=stats["net_profit"], average_r=stats["average_r"],
                        mark_to_market_drawdown_percent=stats["mark_to_market_drawdown_percent"],
                        report_sha256=sha256(path))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        except (OSError, ValueError, KeyError, TypeError, InvalidOperation, subprocess.SubprocessError) as error:
             job.update(status="failed", error=str(error))
         write_json(output / "summary.json", summary)
-    return 0 if all(job["status"] == "completed" for job in jobs) else 1
+    complete = all(job["status"] == "completed" for job in jobs)
+    if complete:
+        summary["family_status"] = "complete"
+        summary["family_screen_candidates"] = [f"{job['instrument']}:{job['strategy']}"
+                                               for job in jobs if job["verdict"] == "edge"]
+    write_json(output / "summary.json", summary)
+    return 0 if complete else 1
 
 
 def main() -> int:
