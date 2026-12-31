@@ -3,20 +3,26 @@ using TradeMind.MarketHistory.Domain;
 
 namespace TradeMind.Backtesting.Application.Validation;
 
+/// <summary>Greedy disjoint signal observations grouped by broker server day, in price points.</summary>
+public sealed record SignalAuditDay(long ServerDay, int Observations, decimal SignedPointsSum, decimal CostPointsSum);
+
 /// <summary>Descriptive, capital-independent observations, not simulated trades or independent statistical trials.</summary>
 public sealed record SignalHorizonAudit(
     int Minutes, int Evaluated, int InsufficientWindow, int Gap, int CrossServerDay,
     int LongSignals, int ShortSignals, int CorrectDirection, int FlatPrice, int PositiveAfterCosts,
     decimal? MeanSignedPoints, decimal? MeanNetPoints, decimal? MeanInvertedNetPoints,
     decimal? MeanSymmetricDirectionNetPoints, int ActiveServerDays,
-    int NonOverlappingEvaluated, decimal? NonOverlappingMeanNetPoints);
+    int NonOverlappingEvaluated, decimal? NonOverlappingMeanNetPoints)
+{
+    public IReadOnlyList<SignalAuditDay> NonOverlappingDays { get; init; } = [];
+}
 
 public sealed record SignalDirectionAuditReport(
     string Strategy, string Variant, string Instrument, string Currency, string DatasetSha256,
     DateTimeOffset OutOfSampleFromUtc, DateTimeOffset ToUtc, long SpreadPoints, decimal CommissionPerLot,
     int Signals, int SkippedAfterGap, int StaleSignals, IReadOnlyList<SignalHorizonAudit> Horizons)
 {
-    public string Protocol => "signal-direction-audit-v1";
+    public string Protocol => "signal-direction-audit-v2";
     public bool ResearchOnly => true;
     public bool DiagnosticOnly => true;
 }
@@ -72,6 +78,7 @@ public static class SignalDirectionAudit
             long lastNonOverlappingExit = long.MinValue;
             decimal grossSum = 0, netSum = 0, invertedSum = 0, nonOverlappingSum = 0;
             var days = new HashSet<long>();
+            var disjointDays = new Dictionary<long, (int Count, decimal Gross, decimal Cost)>();
             foreach (var (index, side) in opportunities)
             {
                 var entry = bars[index];
@@ -86,6 +93,7 @@ public static class SignalDirectionAudit
                 var exitSpread = Math.Max(exit.Spread, settings.Costs.SpreadPoints);
                 var isLong = side == TradeSide.Long;
                 var signed = isLong ? move : -move;
+                var cost = (isLong ? entrySpread : exitSpread) + commissionPoints;
                 var net = signed - (isLong ? entrySpread : exitSpread) - commissionPoints;
                 var inverse = -signed - (isLong ? exitSpread : entrySpread) - commissionPoints;
                 evaluated++;
@@ -102,6 +110,9 @@ public static class SignalDirectionAudit
                     nonOverlapping++;
                     nonOverlappingSum += net;
                     lastNonOverlappingExit = exit.Time;
+                    var serverDay = entry.Time / ServerDay;
+                    var previous = disjointDays.GetValueOrDefault(serverDay);
+                    disjointDays[serverDay] = (previous.Count + 1, previous.Gross + signed, previous.Cost + cost);
                 }
             }
 
@@ -109,7 +120,11 @@ public static class SignalDirectionAudit
             reports.Add(new SignalHorizonAudit(minutes, evaluated, tail, gap, crossDay, longs, shorts, correct, flat, positive,
                 Mean(grossSum, evaluated), Mean(netSum, evaluated), Mean(invertedSum, evaluated),
                 Mean((netSum + invertedSum) / 2, evaluated), days.Count,
-                nonOverlapping, Mean(nonOverlappingSum, nonOverlapping)));
+                nonOverlapping, Mean(nonOverlappingSum, nonOverlapping))
+            {
+                NonOverlappingDays = disjointDays.OrderBy(pair => pair.Key)
+                    .Select(pair => new SignalAuditDay(pair.Key, pair.Value.Count, pair.Value.Gross, pair.Value.Cost)).ToArray()
+            });
         }
         return new SignalDirectionAuditReport(strategyName, variant, dataset.Manifest.Instrument,
             settings.Instrument.TickValue.Currency.Value, dataset.Manifest.Sha256,

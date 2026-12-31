@@ -10,7 +10,7 @@ from pathlib import Path
 import diagnose
 import run
 
-PROTOCOL = "signal-direction-audit-v1"
+PROTOCOL = "signal-direction-audit-v2"
 HORIZONS = (15, 60, 240)
 
 
@@ -46,6 +46,27 @@ def verify_report(report: dict, original: dict, item: dict, currency: str) -> No
             if (samples == 0 and value is not None) or (samples > 0 and
                     (value is None or isinstance(value, bool) or not Decimal(str(value)).is_finite())):
                 raise ValueError("Invalid horizon mean")
+        days = horizon["non_overlapping_days"]
+        previous = None
+        count = 0
+        net_sum = Decimal(0)
+        for day in days:
+            key = day["server_day"]
+            n_day = day["observations"]
+            gross = Decimal(str(day["signed_points_sum"]))
+            cost = Decimal(str(day["cost_points_sum"]))
+            if (type(key) is not int or (previous is not None and key <= previous)
+                    or type(n_day) is not int or n_day <= 0 or not gross.is_finite() or not cost.is_finite() or cost < 0):
+                raise ValueError("Invalid daily audit accounting")
+            previous = key
+            count += n_day
+            net_sum += gross - cost
+        if count != horizon["non_overlapping_evaluated"] or len(days) > horizon["active_server_days"]:
+            raise ValueError("Daily audit count mismatch")
+        if count:
+            average = Decimal(str(horizon["non_overlapping_mean_net_points"]))
+            if abs(net_sum / count - average) > Decimal("0.00000001") * max(1, abs(average)):
+                raise ValueError("Daily audit mean mismatch")
 
 
 def run_audit(plan: dict, baseline: Path, output: Path, cli: Path = run.CLI, execute=subprocess.run) -> int:
