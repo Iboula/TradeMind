@@ -90,3 +90,7 @@ public sealed record ExperimentReservation(string Id, int Trial, decimal Signifi
 public sealed record ExperimentCompletion(string Id, string ResultSha256, DateTimeOffset CompletedUtc);
 public sealed record ExperimentJournalSnapshot(ExperimentCampaign Campaign, IReadOnlyList<RegisteredExperiment> Registered,
     IReadOnlyList<ExperimentReservation> Reservations, IReadOnlyList<ExperimentCompletion> Completions);
+
+/// <summary>Exact, replay-validated journal state for independent custody and signing.</summary>
+public sealed record ExperimentCheckpoint(int SchemaVersion, ExperimentCampaign Campaign, string JournalId,
+    string HeadSha256, string ContentSha256, long ByteLength, int Registrations, int Reservations, int Completions);

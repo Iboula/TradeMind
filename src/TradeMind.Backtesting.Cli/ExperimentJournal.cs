@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Cryptography;
 using TradeMind.Backtesting.Application.Validation;
 
 namespace TradeMind.Backtesting.Cli;
@@ -37,11 +38,12 @@ public sealed class ExperimentJournal(string path, TimeProvider? timeProvider = 
         return registration;
     }
 
-    public ExperimentReservation Reserve(string id, string evaluationInputsSha256)
+    public ExperimentReservation Reserve(string id, string evaluationInputsSha256, VerifiedJournalAnchor anchor)
     {
         var digest = ExperimentIdentity.CheckSha256(evaluationInputsSha256);
         using var stream = Open();
         var state = ReadState(stream);
+        ValidateAnchor(stream, state, anchor);
         var trial = checked(state.Reservations.Count + 1);
         var reservation = new ExperimentReservation(id, trial, ExperimentIdentity.Alpha(trial), digest, clock.GetUtcNow());
         state.AddReservation(reservation);
@@ -49,11 +51,12 @@ public sealed class ExperimentJournal(string path, TimeProvider? timeProvider = 
         return reservation;
     }
 
-    public ExperimentCompletion Complete(string id, string resultSha256)
+    public ExperimentCompletion Complete(string id, string resultSha256, VerifiedJournalAnchor anchor)
     {
         var digest = ExperimentIdentity.CheckSha256(resultSha256);
         using var stream = Open();
         var state = ReadState(stream);
+        ValidateAnchor(stream, state, anchor);
         var completion = new ExperimentCompletion(id, digest, clock.GetUtcNow());
         state.AddCompletion(completion);
         Append(stream, state.LastHash, "complete", completion);
@@ -65,6 +68,33 @@ public sealed class ExperimentJournal(string path, TimeProvider? timeProvider = 
         using var stream = Open();
         var state = ReadState(stream);
         return new(state.Campaign, state.Registered.ToArray(), state.Reservations.ToArray(), state.Completions.ToArray());
+    }
+
+    public ExperimentCheckpoint Checkpoint()
+    {
+        using var stream = Open();
+        return CaptureCheckpoint(stream, ReadState(stream));
+    }
+
+    public void VerifyAnchor(VerifiedJournalAnchor anchor)
+    {
+        using var stream = Open();
+        ValidateAnchor(stream, ReadState(stream), anchor);
+    }
+
+    private static void ValidateAnchor(FileStream stream, State state, VerifiedJournalAnchor anchor)
+    {
+        ArgumentNullException.ThrowIfNull(anchor);
+        if (CaptureCheckpoint(stream, state) != anchor.Checkpoint)
+            throw new InvalidDataException("Journal differs from the independently signed current checkpoint; refuse to continue.");
+    }
+
+    private static ExperimentCheckpoint CaptureCheckpoint(FileStream stream, State state)
+    {
+        stream.Seek(0, SeekOrigin.Begin);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
+        return new ExperimentCheckpoint(1, state.Campaign, state.JournalId, state.LastHash, hash,
+            stream.Length, state.Registered.Count, state.Reservations.Count, state.Completions.Count);
     }
 
     private FileStream Open() => new(fullPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -101,7 +131,7 @@ public sealed class ExperimentJournal(string path, TimeProvider? timeProvider = 
                 var opened = ExperimentIdentity.Read<CampaignOpened>(body.Value);
                 opened.Campaign.Validate();
                 if (opened.OpenedUtc >= opened.Campaign.StartUtc) throw new InvalidDataException("Campaign was not opened before its start.");
-                state = new State(opened.Campaign, opened.OpenedUtc);
+                state = new State(opened.Campaign, opened.OpenedUtc, envelope.Sha256);
             }
             else
             {
@@ -124,9 +154,10 @@ public sealed class ExperimentJournal(string path, TimeProvider? timeProvider = 
     private sealed record EventBody(string Kind, string Value);
     private sealed record CampaignOpened(ExperimentCampaign Campaign, DateTimeOffset OpenedUtc);
 
-    private sealed class State(ExperimentCampaign campaign, DateTimeOffset openedUtc)
+    private sealed class State(ExperimentCampaign campaign, DateTimeOffset openedUtc, string journalId)
     {
         public ExperimentCampaign Campaign { get; } = campaign;
+        public string JournalId { get; } = journalId;
         public string LastHash { get; set; } = Genesis;
         public List<RegisteredExperiment> Registered { get; } = [];
         public List<ExperimentReservation> Reservations { get; } = [];
