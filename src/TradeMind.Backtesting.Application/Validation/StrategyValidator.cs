@@ -125,7 +125,8 @@ public sealed class StrategyValidator(BacktestEngine engine)
             runs.Sum(run => run.Statistics.Signals), runs.Sum(run => run.Statistics.RejectedSignals), runs.Sum(run => run.Statistics.SignalsSkippedAfterGap))
         {
             MarkToMarketDrawdown = runs.Max(run => run.Statistics.MarkToMarketDrawdown),
-            MarkToMarketDrawdownPercent = runs.Max(run => run.Statistics.MarkToMarketDrawdownPercent)
+            MarkToMarketDrawdownPercent = runs.Max(run => run.Statistics.MarkToMarketDrawdownPercent),
+            IncompleteDecisionBars = runs.Sum(run => run.Statistics.IncompleteDecisionBars)
         };
     }
 

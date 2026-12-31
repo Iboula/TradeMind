@@ -66,7 +66,7 @@ public sealed class BacktestEngine
             throw new ArgumentException("The instrument specification must carry trading costs.", nameof(settings));
 
         var run = new Run(settings, riskEngine, strategy.Name);
-        var aggregator = new DecisionBarAggregator(settings.DecisionTimeframeSeconds);
+        var aggregator = new DecisionBarAggregator(settings.DecisionTimeframeSeconds, baseStep);
         for (var index = 0; index < bars.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -91,6 +91,7 @@ public sealed class BacktestEngine
             run.MeasureMarkToMarket(bar);
         }
 
+        run.IncompleteDecisionBars = aggregator.IncompleteBuckets;
         run.CloseAtEnd(bars[^1]);
         run.MeasureMarkToMarket(bars[^1]);
         return run.Result(dataset, settings);
@@ -119,6 +120,7 @@ public sealed class BacktestEngine
 
         public int Signals { get; set; }
         public int SkippedAfterGap { get; set; }
+        public int IncompleteDecisionBars { get; set; }
         public bool HasPosition => position is not null;
 
         private decimal Equity => startingCapital + realized;
@@ -351,12 +353,13 @@ public sealed class BacktestEngine
                 Signals, rejections.Count, SkippedAfterGap)
             {
                 MarkToMarketDrawdown = Round(markDrawdown),
-                MarkToMarketDrawdownPercent = Math.Round(markDrawdownPercent, 2)
+                MarkToMarketDrawdownPercent = Math.Round(markDrawdownPercent, 2),
+                IncompleteDecisionBars = IncompleteDecisionBars
             };
             var costs = runSettings.Costs;
             string[] assumptions =
             [
-                "Decisions use completed bars only; orders fill at the open of the next bar.",
+                "Decisions use only completely observed aligned buckets; partial buckets are discarded. Orders fill at the open of the next bar.",
                 "Bars are bid prices; longs buy at the ask and sell at the bid, shorts the reverse.",
                 "Absolute bid-chart levels are preserved at entry; short triggers convert them to ask using the entry spread. Later spread changes can affect triggering.",
                 "Position sizing uses the simulated entry spread and round-trip commission; gaps can still exceed the planned risk.",

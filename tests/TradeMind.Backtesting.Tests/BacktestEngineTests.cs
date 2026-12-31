@@ -221,6 +221,56 @@ public sealed class BacktestEngineTests
     }
 
     [Fact]
+    public async Task IncompleteDecisionBucketNeverReachesStrategy()
+    {
+        var bars = Flat(61);
+        bars.RemoveAt(7); // first M15 incomplete; second complete
+        var strategy = new ScriptedStrategy((1, Long100));
+        var result = await RunAsync(bars, strategy, Settings(decisionMinutes: 15));
+
+        Assert.Equal([1, 2, 3], strategy.SeenCounts);
+        Assert.Equal(Start + 30 * 60L, Assert.Single(result.Trades).EntryTime);
+        Assert.Equal(1, result.Statistics.IncompleteDecisionBars);
+    }
+
+    [Fact]
+    public async Task AnExistingPositionStillExitsOnObservedMinutesInsideAPartialBucket()
+    {
+        var bars = Flat(46);
+        bars[20] = bars[20] with { High = 100200 };
+        bars.RemoveAt(17);
+        var result = await RunAsync(bars, new ScriptedStrategy((1, Long100)), Settings(decisionMinutes: 15));
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(Start + 20 * 60L, trade.ExitTime);
+        Assert.Equal(ExitReason.Target, trade.ExitReason);
+        Assert.Equal(1, result.Statistics.IncompleteDecisionBars);
+    }
+
+    [Fact]
+    public void PartialLeadingBucketAndDuplicateMinutesAreNotCompleteBars()
+    {
+        var aggregator = new DecisionBarAggregator(900);
+        var bars = Flat(31).Skip(1).ToArray();
+        foreach (var bar in bars) aggregator.Add(bar);
+        Assert.Equal(1, aggregator.IncompleteBuckets);
+        Assert.Equal(Start + 900, Assert.Single(aggregator.Completed).Time);
+        Assert.Throws<ArgumentException>(() => aggregator.Add(bars[^1]));
+    }
+
+    [Fact]
+    public void M5BaseBarsAndLookaheadUseTheSameCompletenessRule()
+    {
+        var bars = Flat(46).Where(bar => (bar.Time - Start) % 300 == 0).ToList();
+        bars.RemoveAt(1); // first 15-minute bucket missing its middle M5
+        var aggregator = new DecisionBarAggregator(900, 300);
+        foreach (var bar in bars) aggregator.Add(bar);
+        Assert.Equal(1, aggregator.IncompleteBuckets);
+        Assert.Equal(2, aggregator.Completed.Count);
+        var signals = LookaheadCheck.CollectSignals(_ => new ScriptedStrategy((1, Long100)), bars, 0.01m, 900, 300);
+        Assert.Equal(Start + 1800, Assert.Single(signals).ExecutionTime);
+    }
+
+    [Fact]
     public async Task StatisticsSummariseTheTrades()
     {
         var bars = Flat(40);

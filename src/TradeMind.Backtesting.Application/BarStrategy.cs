@@ -17,24 +17,40 @@ public interface IBarStrategy
 }
 
 /// <summary>Builds completed decision bars (for example M15) from base bars (M1), aligned on server time.</summary>
-public sealed class DecisionBarAggregator(int timeframeSeconds)
+public sealed class DecisionBarAggregator
 {
     private readonly List<HistoricalBar> completed = [];
+    private readonly int baseSeconds;
     private HistoricalBar? current;
+    private long? lastTime;
+    private int count;
 
-    public int TimeframeSeconds { get; } = timeframeSeconds > 0 ? timeframeSeconds : throw new ArgumentOutOfRangeException(nameof(timeframeSeconds));
+    public DecisionBarAggregator(int timeframeSeconds, int baseTimeframeSeconds = 60)
+    {
+        if (baseTimeframeSeconds <= 0 || timeframeSeconds < baseTimeframeSeconds || timeframeSeconds % baseTimeframeSeconds != 0)
+            throw new ArgumentException("Decision timeframe must be a positive multiple of the base timeframe.");
+        TimeframeSeconds = timeframeSeconds;
+        baseSeconds = baseTimeframeSeconds;
+    }
 
+    public int TimeframeSeconds { get; }
+    public int IncompleteBuckets { get; private set; }
     public IReadOnlyList<HistoricalBar> Completed => completed.AsReadOnly();
 
     /// <summary>
-    /// Adds a base bar. Returns true when this bar starts a new decision bar, which means the previous one
-    /// has just closed and the strategy can decide before this bar's open is traded.
+    /// Returns true only when a complete aligned decision bucket has closed. A bucket with missing base bars
+    /// is discarded; the original observed base bars still feed simulated position exits and valuation.
+    /// The terminal bucket is never emitted before a subsequent observation.
     /// </summary>
     public bool Add(HistoricalBar bar)
     {
+        if (bar.Time % baseSeconds != 0 || (lastTime is { } last && bar.Time <= last))
+            throw new ArgumentException("Base bars must be aligned, unique and chronological.");
+        lastTime = bar.Time;
         var bucket = bar.Time - (bar.Time % TimeframeSeconds);
         if (current is { } open && open.Time == bucket)
         {
+            count++;
             current = open with
             {
                 High = Math.Max(open.High, bar.High),
@@ -47,9 +63,19 @@ public sealed class DecisionBarAggregator(int timeframeSeconds)
             return false;
         }
 
-        var closedOne = current is not null;
-        if (current is { } previous) completed.Add(previous);
+        var closedOne = false;
+        if (current is { } previous)
+        {
+            // Strictly increasing aligned timestamps within this bucket + exact count implies full coverage.
+            if (count == TimeframeSeconds / baseSeconds)
+            {
+                completed.Add(previous);
+                closedOne = true;
+            }
+            else IncompleteBuckets++;
+        }
         current = bar with { Time = bucket };
+        count = 1;
         return closedOne;
     }
 }
@@ -59,17 +85,17 @@ public sealed record RecordedSignal(long DecisionTime, long ExecutionTime, Strat
 public static class LookaheadCheck
 {
     /// <summary>Every signal the strategy gives over the bars, assuming it is always flat.</summary>
-    public static IReadOnlyList<RecordedSignal> CollectSignals(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds)
+    public static IReadOnlyList<RecordedSignal> CollectSignals(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, int baseTimeframeSeconds = 60)
     {
-        return CollectSignalsUntil(strategyFactory, bars, point, decisionTimeframeSeconds, long.MaxValue);
+        return CollectSignalsUntil(strategyFactory, bars, point, decisionTimeframeSeconds, long.MaxValue, baseTimeframeSeconds);
     }
 
-    private static IReadOnlyList<RecordedSignal> CollectSignalsUntil(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, long cutoff)
+    private static IReadOnlyList<RecordedSignal> CollectSignalsUntil(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, long cutoff, int baseTimeframeSeconds)
     {
         ArgumentNullException.ThrowIfNull(strategyFactory);
         ArgumentNullException.ThrowIfNull(bars);
         var strategy = strategyFactory(bars);
-        var aggregator = new DecisionBarAggregator(decisionTimeframeSeconds);
+        var aggregator = new DecisionBarAggregator(decisionTimeframeSeconds, baseTimeframeSeconds);
         var signals = new List<RecordedSignal>();
         var context = new StrategyContext(point, decisionTimeframeSeconds, PositionOpen: false);
         foreach (var bar in bars)
@@ -88,27 +114,27 @@ public static class LookaheadCheck
     /// Diagnostic (not a proof of causality): compare past signals with a truncated dataset and
     /// with a changed suffix, including the execution bar which the decision must not observe.
     /// </summary>
-    public static IReadOnlyList<string> FindLookahead(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, long cutTime)
+    public static IReadOnlyList<string> FindLookahead(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, long cutTime, int baseTimeframeSeconds = 60)
     {
-        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds);
-        return CompareCut(strategyFactory, bars, point, decisionTimeframeSeconds, cutTime, real);
+        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds, baseTimeframeSeconds);
+        return CompareCut(strategyFactory, bars, point, decisionTimeframeSeconds, cutTime, real, baseTimeframeSeconds);
     }
 
     /// <summary>Check three deterministic cuts, stopping at the first detected violation.</summary>
-    public static IReadOnlyList<string> FindLookaheadAcrossCuts(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds)
+    public static IReadOnlyList<string> FindLookaheadAcrossCuts(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> strategyFactory, IReadOnlyList<HistoricalBar> bars, decimal point, int decisionTimeframeSeconds, int baseTimeframeSeconds = 60)
     {
         ArgumentNullException.ThrowIfNull(bars);
         if (bars.Count < 2) return [];
-        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds);
+        var real = CollectSignals(strategyFactory, bars, point, decisionTimeframeSeconds, baseTimeframeSeconds);
         foreach (var index in new[] { bars.Count / 4, bars.Count / 2, (int)(3L * bars.Count / 4) }.Distinct().Where(i => i > 0 && i < bars.Count))
         {
-            var differences = CompareCut(strategyFactory, bars, point, decisionTimeframeSeconds, bars[index].Time, real);
+            var differences = CompareCut(strategyFactory, bars, point, decisionTimeframeSeconds, bars[index].Time, real, baseTimeframeSeconds);
             if (differences.Count != 0) return differences;
         }
         return [];
     }
 
-    private static IReadOnlyList<string> CompareCut(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory, IReadOnlyList<HistoricalBar> bars, decimal point, int timeframe, long cutTime, IReadOnlyList<RecordedSignal> real)
+    private static IReadOnlyList<string> CompareCut(Func<IReadOnlyList<HistoricalBar>, IBarStrategy> factory, IReadOnlyList<HistoricalBar> bars, decimal point, int timeframe, long cutTime, IReadOnlyList<RecordedSignal> real, int baseTimeframeSeconds)
     {
         var expected = real.Where(item => item.ExecutionTime <= cutTime).ToArray();
         var prefix = bars.TakeWhile(bar => bar.Time <= cutTime).ToArray();
@@ -130,7 +156,7 @@ public static class LookaheadCheck
         void Compare(string caseName, IReadOnlyList<HistoricalBar> replay)
         {
             // The factory still sees the full replay, but decisions after the cut are unnecessary.
-            var actual = CollectSignalsUntil(factory, replay, point, timeframe, cutTime);
+            var actual = CollectSignalsUntil(factory, replay, point, timeframe, cutTime, baseTimeframeSeconds);
             var count = Math.Max(expected.Length, actual.Count);
             for (var index = 0; index < count; index++)
             {

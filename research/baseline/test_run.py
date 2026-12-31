@@ -110,7 +110,7 @@ class BaselineTests(unittest.TestCase):
                               "verdict": "no_edge", "selected_variant": "synthetic",
                               "significance": 0.003125, "benchmark": {"runs": 999, "p_value_average_r": 0.04},
                               "out_of_sample": {"trades": 30, "net_profit": -3, "average_r": -0.1,
-                                                "mark_to_market_drawdown_percent": 2}})
+                                                "mark_to_market_drawdown_percent": 2, "incomplete_decision_bars": 1}})
             return SimpleNamespace(returncode=7)
 
         output = self.root / "out"
@@ -154,7 +154,7 @@ class BaselineTests(unittest.TestCase):
                                   "capital_mode": "continuous", "verdict": "edge", "selected_variant": "synthetic",
                                   "significance": alpha, "benchmark": {"runs": 999, "p_value_average_r": p},
                                   "out_of_sample": {"trades": 30, "net_profit": 3, "average_r": 0.1,
-                                                    "mark_to_market_drawdown_percent": 2}})
+                                                    "mark_to_market_drawdown_percent": 2, "incomplete_decision_bars": 1}})
                 return SimpleNamespace(returncode=0)
             return fake
 
@@ -169,6 +169,7 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(summary["family_status"], "complete")
         self.assertEqual(len(summary["family_screen_candidates"]), 16)
         self.assertEqual(summary["jobs"][0]["family_adjusted_p"], "0.032")
+        self.assertEqual(summary["jobs"][0]["incomplete_decision_bars"], 1)
 
     def test_legacy_report_is_refused(self):
         plan = run.preflight(self.plan_path)

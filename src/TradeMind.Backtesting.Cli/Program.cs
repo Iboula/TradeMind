@@ -102,7 +102,7 @@ public static class Program
                     ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock, evidence, dataset.Manifest.Sha256)).First(item => item.Label == variantLabel).Factory
                     : ReferenceStrategies.Create(plainName, seed);
 
-            var lookahead = strategyFactory is null ? [] : LookaheadCheck.FindLookaheadAcrossCuts(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds);
+            var lookahead = strategyFactory is null ? [] : LookaheadCheck.FindLookaheadAcrossCuts(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds, HistoricalTimeframes.Seconds[dataset.Manifest.Timeframe!]);
             if (lookahead.Count > 0)
             {
                 Console.Error.WriteLine($"REFUSED: the strategy changes its past decisions when future bars change ({lookahead.Count} differences). First: {lookahead[0]}");
@@ -200,7 +200,7 @@ public static class Program
             Console.WriteLine($"  Mark-to-market drawdown at observed bar closes: {s.MarkToMarketDrawdown} ({s.MarkToMarketDrawdownPercent}%).");
             Console.WriteLine($"  Trades {s.Trades}: win rate {s.WinRate}%, profit factor {(s.ProfitFactor is { } pf ? pf.ToString(CultureInfo.InvariantCulture) : "n/a")}, expectancy {s.ExpectancyPerTrade} per trade ({s.AverageR}R), worst losing streak {s.MaximumConsecutiveLosses}.");
             Console.WriteLine($"  Costs: spread {s.TotalSpreadCost}, commission {s.TotalCommission}, swap {s.TotalSwap}.");
-            Console.WriteLine($"  Signals {s.Signals}: {s.RejectedSignals} refused by the risk engine, {s.SignalsSkippedAfterGap} skipped after a data gap.");
+            Console.WriteLine($"  Signals {s.Signals}: {s.RejectedSignals} refused by the risk engine, {s.SignalsSkippedAfterGap} skipped after a data gap; {s.IncompleteDecisionBars} incomplete decision buckets discarded.");
             foreach (var group in result.Rejections.GroupBy(item => item.Code).OrderByDescending(group => group.Count()).Take(5))
                 Console.WriteLine($"    {group.Count(),6} x {group.Key}");
             foreach (var group in result.Rejections.GroupBy(item => item.Code).OrderByDescending(group => group.Count()))
