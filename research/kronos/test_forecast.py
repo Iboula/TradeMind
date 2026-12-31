@@ -1,0 +1,69 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import forecast
+
+
+class KronosCausalityTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.payload = self.root / "bars.csv.gz"
+        self.payload.write_bytes(b"test")
+        self.manifest = self.root / "bars.manifest.json"
+        self.metadata = {
+            "schema_version": 1, "dataset": "bars", "instrument": "BTCUSD",
+            "source": {"account": "demo"}, "time_basis": "broker_server_time",
+            "timeframe": "M1", "price_unit": "points", "point": "0.1",
+            "requested_from": "2026-01-01T00:00:00Z",
+            "requested_to": "2026-09-01T00:00:00Z", "file": self.payload.name,
+            "sha256": hashlib.sha256(b"test").hexdigest()
+        }
+
+    def write(self):
+        self.manifest.write_text(json.dumps(self.metadata), encoding="utf-8")
+
+    def test_manifest_uses_actual_point_and_refuses_tampering(self):
+        self.write()
+        payload, point, _, _ = forecast.research_manifest(self.manifest)
+        self.assertEqual(payload, self.payload)
+        self.assertEqual(point, 0.1)
+        self.payload.write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            forecast.research_manifest(self.manifest)
+
+    def test_mixed_export_rejected_before_opening_payload(self):
+        self.payload.unlink()
+        self.metadata["requested_to"] = "2026-09-02T00:00:00Z"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "reserved period"):
+            forecast.research_manifest(self.manifest)
+
+    def test_reject_wrong_instrument_or_real_account(self):
+        self.metadata["instrument"] = "XAUUSD"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "BTCUSD demo"):
+            forecast.research_manifest(self.manifest)
+        self.metadata["instrument"] = "BTCUSD"
+        self.metadata["source"]["account"] = "real"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "BTCUSD demo"):
+            forecast.research_manifest(self.manifest)
+
+    def test_exact_closed_windows_never_consume_future_or_gap(self):
+        t = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        step = timedelta(minutes=15)
+        index = [t - 3 * step, t - 2 * step, t - step, t, t + step]
+        self.assertEqual(list(forecast.complete_windows(index, [t], 3)), [(t, 2)])
+        self.assertEqual(list(forecast.complete_windows(index[:3], [t], 3)), [(t, 2)])
+        self.assertEqual(list(forecast.complete_windows([t - 4 * step, t - 3 * step, t - step, t], [t], 3)), [])
+        self.assertEqual(list(forecast.complete_windows(index[:2], [t], 3)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
