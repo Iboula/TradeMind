@@ -113,7 +113,7 @@ public sealed class ResearchEvidenceBundle
         var execution = ExperimentIdentity.Read<ResearchExecutionEvidence>(Decode(ReadVerified("execution-settings")));
         if (ExperimentIdentity.CandidateId(execution.Definition(definition.Artifacts)) != ExperimentIdentity.CandidateId(definition))
             throw new InvalidDataException("Candidate differs from captured execution settings.");
-        if (string.Equals(execution.Strategy, "kronos", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(definition.Strategy, "kronos", StringComparison.Ordinal))
             throw new InvalidDataException("Kronos is diagnostic only and cannot be registered.");
         if (!string.Equals(dataset.Manifest.Instrument, execution.Instrument, StringComparison.OrdinalIgnoreCase)
             || !dataset.Bars.Any(bar => bar.Time == execution.FirstBarServerTime)

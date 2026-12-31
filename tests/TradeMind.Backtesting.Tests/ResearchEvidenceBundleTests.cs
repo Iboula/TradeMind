@@ -86,10 +86,12 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
         Assert.Contains("Kronos is diagnostic only", error.Message);
     }
 
-    [Fact]
-    public void KronosStrategyCannotBeRegisteredWithoutAnExternalArtifact()
+    [Theory]
+    [InlineData("kronos")]
+    [InlineData(" Kronos ")]
+    public void KronosStrategyCannotBeRegisteredWithoutAnExternalArtifact(string strategy)
     {
-        var candidate = Fixture(strategy: "kronos");
+        var candidate = Fixture(strategy: strategy);
         var error = Assert.Throws<InvalidDataException>(() => ResearchEvidenceBundle.Verify(BundlePath, candidate));
         Assert.Contains("Kronos is diagnostic only", error.Message);
     }
