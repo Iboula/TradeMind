@@ -1,0 +1,18 @@
+# Sprint 2A — Fixed historical research baseline
+
+The 2026-12-29 diagnostic used independently refilled monthly accounts. The new matrix is an exploratory rerun using continuous capital on each out-of-sample window. It does not reproduce the old walk-forward methodology or establish a clean holdout.
+
+1. On the Windows demo MT5 machine export **separate** GOLD and BTC M1 files for 2025-01-01 through 2026-09-01 exclusive, plus actual symbol specs. Use the correct broker symbol and record commission per lot round trip in the actual account currency; no real account or order. Export using the existing read-only MT5 service. Never use a file extending into the reserved period.
+2. Copy plan.example.json to plan.local.json beside it and replace example costs and paths. Capital and currency must agree with actual contract account currencies; the example is the prior simulated 300 EUR research setting, not a recommendation. If both contracts use USD, set USD and explicitly choose a simulated capital. Never commit broker files.
+3. Build from the reviewed repository:
+```sh
+dotnet build src/TradeMind.Backtesting.Cli --configuration Release
+python research/baseline/run.py --plan research/baseline/plan.local.json
+python research/baseline/run.py --plan research/baseline/plan.local.json --output data/baseline/run-001
+```
+
+The first Python command verifies all manifest boundaries, contract identity and hashes without launching the engine. The second requires a new directory and records all 16 fixed jobs, CLI hash, settings, input hashes, logs, report hashes and outcome metrics. Only the CLI's research validate command is invoked: 60% temporal training, 40% testing, no refill, M15 decisions, 200 random runs, minimum 30 trades. No custom strategy flags, no retries, no protected commands. A completed no-edge or inconclusive report is a valid result; failures are retained. A batch with failures returns 1. Stop and investigate errors before comparing runs.
+
+Run pure Python tests with `python -m unittest discover -s research/baseline -p 'test_*.py'`. These use synthetic metadata and mocked CLI responses, not market results.
+
+Limitations: this is exploratory and multiple families are tested on previously examined historical data; do not promote a winner or interpret individual p-values as family-adjusted evidence. CLI hash does not attest the full build/runtime. Preflight only checks metadata and content hashes; .NET verifies row syntax, timestamps and range before strategies. Files must be trusted research exports; a dishonest manifest can disguise data and hash checks alone do not prove provenance. No live orders. Kronos/SMT are excluded from this price-only matrix pending a separate external-input causality audit. Keep outputs under ignored data/ and do not commit sensitive exports.

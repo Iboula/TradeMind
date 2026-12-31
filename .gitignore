@@ -84,3 +84,6 @@ __pycache__/
 
 # Exported market data (spec 007): large and broker-specific, never committed
 data/
+
+# Local research plans and private broker paths
+research/baseline/plan.local.json

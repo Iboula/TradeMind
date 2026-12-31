@@ -1,0 +1,20 @@
+{
+  "account_currency": "EUR",
+  "capital": 300,
+  "markets": {
+    "XAUUSD": {
+      "manifest": "../../data/mt5/XAUUSD_M1_20250101_20260901.manifest.json",
+      "contract": "../../data/mt5/XAUUSD_spec.json",
+      "spread_points": 33,
+      "commission_per_lot": "0",
+      "cost_source": "EXAMPLE ONLY: replace with documented broker/account costs"
+    },
+    "BTCUSD": {
+      "manifest": "../../data/mt5/BTCUSD_M1_20250101_20260901.manifest.json",
+      "contract": "../../data/mt5/BTCUSD_spec.json",
+      "spread_points": 1712,
+      "commission_per_lot": "0",
+      "cost_source": "EXAMPLE ONLY: replace with documented broker/account costs"
+    }
+  }
+}
