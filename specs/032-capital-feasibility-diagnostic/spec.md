@@ -1,0 +1,3 @@
+# 032 — Capital feasibility diagnostic
+
+Distinguish recorded refusal codes from lack of signal. Replay the baseline-selected label without retuning on the exact same 40% chronological historical window, continuous simulated capital 100/300/1000/3000 EUR, identical cost inputs, and unchanged risk policies. Report compact per-case statistics and first recorded refusal-code counts. Verify input and baseline report hashes. Reproduce the 100 EUR statistics before running larger capital for that case. Diagnostic only: no candidate, edge verdict, external inputs, protected data, execution or live trading. No claim that any capital establishes profitability: the historical window has already been examined and capital affects position occupancy and subsequent decisions.
