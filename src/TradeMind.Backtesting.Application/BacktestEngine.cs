@@ -155,6 +155,12 @@ public sealed class BacktestEngine
         {
             var open = bar.Open;
             var isLong = signal.Side == TradeSide.Long;
+            if ((signal.RequiredEntryTime is { } requiredTime && bar.Time != requiredTime) ||
+                (signal.EntryPriceLimit is { } limit && (isLong ? open > limit : open < limit)))
+            {
+                Reject(bar, signal.Side, "STALE_FORECAST", "The fill time or bid price no longer satisfies the signal entry constraint.");
+                return;
+            }
             var entryChart = open;
             var spread = SpreadAt(bar);
             var stopChart = signal.AbsoluteStopPrice ?? (isLong ? open - signal.StopPoints : open + signal.StopPoints);

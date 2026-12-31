@@ -2,7 +2,15 @@
 
 The 2026-12-29 diagnostic used independently refilled monthly accounts. The new matrix is an exploratory rerun using continuous capital on each out-of-sample window. It does not reproduce the old walk-forward methodology or establish a clean holdout.
 
-1. On the Windows demo MT5 machine export **separate** GOLD and BTC M1 files for 2025-01-01 through 2026-09-01 exclusive, plus actual symbol specs. Use the correct broker symbol and record commission per lot round trip in the actual account currency; no real account or order. Export using the existing read-only MT5 service. Never use a file extending into the reserved period.
+1. On the Windows demo MT5 machine export **separate** GOLD and BTC M1 files for 2025-01-01 through 2026-09-01 exclusive, plus actual symbol specs. Use VT Markets demo, exact MT5 symbol `XAUUSD-VIP` for instrument `XAUUSD`, and `BTCUSD` for instrument `BTCUSD`. Use the same demo server for both exports and their specs. The server name is taken from the actual terminal; matching labels alone do not independently attest broker identity. Record commission per lot round trip in the actual account currency; no real account or order. Export using the existing read-only MT5 service. Never use a file extending into the reserved period.
+Example export commands from an activated read-only MT5 service on Windows (choose the output directory as documented in its README):
+```powershell
+trademind-mt5 specs --symbol XAUUSD-VIP --instrument XAUUSD
+trademind-mt5 bars --symbol XAUUSD-VIP --instrument XAUUSD --timeframe M1 --from 2025-01-01 --to 2026-09-01
+trademind-mt5 specs --symbol BTCUSD --instrument BTCUSD
+trademind-mt5 bars --symbol BTCUSD --instrument BTCUSD --timeframe M1 --from 2025-01-01 --to 2026-09-01
+```
+
 2. Copy plan.example.json to plan.local.json beside it and replace example costs and paths. Capital and currency must agree with actual contract account currencies; the example is the prior simulated 300 EUR research setting, not a recommendation. If both contracts use USD, set USD and explicitly choose a simulated capital. Never commit broker files.
 3. Build from the reviewed repository:
 ```sh

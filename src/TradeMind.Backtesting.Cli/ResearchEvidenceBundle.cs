@@ -113,6 +113,8 @@ public sealed class ResearchEvidenceBundle
         var execution = ExperimentIdentity.Read<ResearchExecutionEvidence>(Decode(ReadVerified("execution-settings")));
         if (ExperimentIdentity.CandidateId(execution.Definition(definition.Artifacts)) != ExperimentIdentity.CandidateId(definition))
             throw new InvalidDataException("Candidate differs from captured execution settings.");
+        if (string.Equals(definition.Strategy, "kronos", StringComparison.Ordinal))
+            throw new InvalidDataException("Kronos is diagnostic only and cannot be registered.");
         if (!string.Equals(dataset.Manifest.Instrument, execution.Instrument, StringComparison.OrdinalIgnoreCase)
             || !dataset.Bars.Any(bar => bar.Time == execution.FirstBarServerTime)
             || !dataset.Bars.Any(bar => bar.Time == execution.LastBarServerTime)
@@ -140,7 +142,12 @@ public sealed class ResearchEvidenceBundle
             if (role == "external-events")
                 ResearchDataBoundary.ValidateExternalTimes(ExternalDataReaders.MacroEvents(Lines(bytes), clock).Select(item => item.ServerTime));
             else if (role == "external-kronos")
-                ResearchDataBoundary.ValidateExternalTimes(ExternalDataReaders.KronosForecasts(Lines(bytes), clock).Select(item => item.AvailableAt));
+            {
+                // A forecast starting in research may nevertheless expire inside the reserved period.
+                ResearchDataBoundary.ValidateExternalTimes(ExternalDataReaders.KronosForecasts(Lines(bytes), clock)
+                    .SelectMany(item => new[] { item.Origin, item.AvailableAt, item.ExpiresAt }));
+                throw new InvalidDataException("Kronos is diagnostic only and cannot be registered as evidence.");
+            }
             else if (role.StartsWith("binance-fr-", StringComparison.Ordinal))
                 ResearchDataBoundary.ValidateExternalTimes(ZipLines(bytes).SelectMany(lines => ExternalDataReaders.FundingRates(lines, clock)).Select(item => item.AvailableAt));
             else if (role.StartsWith("binance-m-", StringComparison.Ordinal))

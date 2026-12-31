@@ -19,8 +19,15 @@ public sealed record StrategySignal(TradeSide Side, long StopPoints, long Target
     /// <summary>Optional fixed bid-chart target in points, following the same convention as the stop.</summary>
     public long? AbsoluteTargetPrice { get; init; }
 
+    /// <summary>Optional exact prospective entry time in broker seconds (no late fill).</summary>
+    public long? RequiredEntryTime { get; init; }
+
+    /// <summary>Optional bid-chart entry limit: upper bound for long, lower bound for short.</summary>
+    public decimal? EntryPriceLimit { get; init; }
+
     public void Validate()
     {
+        if (EntryPriceLimit is <= 0) throw new ArgumentOutOfRangeException(nameof(EntryPriceLimit));
         if (AbsoluteStopPrice is <= 0) throw new ArgumentOutOfRangeException(nameof(AbsoluteStopPrice));
         if (AbsoluteTargetPrice is <= 0) throw new ArgumentOutOfRangeException(nameof(AbsoluteTargetPrice));
         if (MaxHoldingSeconds is <= 0) throw new ArgumentOutOfRangeException(nameof(MaxHoldingSeconds), "The holding time must be positive.");

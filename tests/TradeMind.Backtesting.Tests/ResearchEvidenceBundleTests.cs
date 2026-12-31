@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using TradeMind.Backtesting.Application.ExternalData;
 using TradeMind.Backtesting.Application.Validation;
 using TradeMind.Backtesting.Cli;
 using TradeMind.Backtesting.Domain;
@@ -67,12 +68,32 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
         Assert.Equal("RESERVED_PERIOD", error.Code);
     }
 
-    [Fact]
-    public void ReservedExternalDataIsRejectedEvenWhenTheHashMatches()
+    [Theory]
+    [InlineData(-60)] // expiry exactly at the reserved boundary, origin and availability still research
+    [InlineData(0)]   // origin exactly at the reserved boundary
+    public void ReservedExternalDataIsRejectedEvenWhenTheHashMatches(int originOffsetMinutes)
     {
-        var candidate = Fixture(reservedExternal: true);
+        var candidate = Fixture(kronosOriginOffsetMinutes: originOffsetMinutes);
         var error = Assert.Throws<MarketDatasetException>(() => ResearchEvidenceBundle.Verify(BundlePath, candidate));
         Assert.Equal("RESERVED_PERIOD", error.Code);
+    }
+
+    [Fact]
+    public void ResearchOnlyKronosForecastCannotBeRegisteredEvenWhenHashesMatch()
+    {
+        var candidate = Fixture(kronosOriginOffsetMinutes: -120);
+        var error = Assert.Throws<InvalidDataException>(() => ResearchEvidenceBundle.Verify(BundlePath, candidate));
+        Assert.Contains("Kronos is diagnostic only", error.Message);
+    }
+
+    [Theory]
+    [InlineData("kronos")]
+    [InlineData(" Kronos ")]
+    public void KronosStrategyCannotBeRegisteredWithoutAnExternalArtifact(string strategy)
+    {
+        var candidate = Fixture(strategy: strategy);
+        var error = Assert.Throws<InvalidDataException>(() => ResearchEvidenceBundle.Verify(BundlePath, candidate));
+        Assert.Contains("Kronos is diagnostic only", error.Message);
     }
 
     [Fact]
@@ -98,7 +119,7 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
         Assert.Throws<IOException>(() => new ResearchEvidenceBundle(BundlePath));
     }
 
-    private ExperimentDefinition Fixture(bool passed = true, int trades = 30, bool mixed = false, bool reservedExternal = false, bool monthlyRestart = false)
+    private ExperimentDefinition Fixture(bool passed = true, int trades = 30, bool mixed = false, int? kronosOriginOffsetMinutes = null, bool monthlyRestart = false, string strategy = Strategy)
     {
         var writer = new ResearchEvidenceBundle(BundlePath);
         using var buffer = new MemoryStream();
@@ -133,9 +154,13 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
         foreach (var role in roles) writer.Capture(role, Encoding.UTF8.GetBytes(role));
         writer.Capture("build", Encoding.UTF8.GetBytes(ExperimentIdentity.Serialize(new ResearchBuildEvidence(Commit, "1.0+" + Commit, roles))));
         var clock = BrokerServerClock.NewYorkPlusSeven;
-        if (reservedExternal)
-            writer.Capture("external-kronos", Encoding.UTF8.GetBytes($"{clock.ToUtc(ResearchDataBoundary.ReservedFrom):O},100,101\n"));
-        var execution = new ResearchExecutionEvidence("XAUUSD", Strategy, Variant, Commit, 300, 10, 0, 900, 1, 30, First, Last, clock.Name, monthlyRestart);
+        if (kronosOriginOffsetMinutes is { } offset)
+        {
+            var origin = clock.ToUtc(ResearchDataBoundary.ReservedFrom).AddMinutes(offset);
+            string Timestamp(DateTimeOffset time) => time.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+            writer.Capture("external-kronos", Encoding.UTF8.GetBytes($"{ExternalDataReaders.KronosHeader}\n{Timestamp(origin)},{Timestamp(origin.AddMinutes(15))},{Timestamp(origin.AddHours(1))},100,101\n"));
+        }
+        var execution = new ResearchExecutionEvidence("XAUUSD", strategy, Variant, Commit, 300, 10, 0, 900, 1, 30, First, Last, clock.Name, monthlyRestart);
         var statistics = new BacktestStatistics(Trades: trades, Wins: trades, Losses: 0, WinRate: 100, NetProfit: 30, GrossProfit: 30,
             GrossLoss: 0, ProfitFactor: null, ExpectancyPerTrade: 1, AverageR: 1, AverageWin: 1, AverageLoss: 0,
             MaximumDrawdown: 0, MaximumDrawdownPercent: 0, MaximumConsecutiveLosses: 0, TotalSpreadCost: 0,
@@ -143,7 +168,7 @@ public sealed class ResearchEvidenceBundleTests : IDisposable
             RejectedSignals: 0, SignalsSkippedAfterGap: 0);
         var cases = new[] { "as tested", "costs doubled", "entry one decision bar later", "settings at 50%", "settings at 150%" }
             .Select(name => new RobustnessCase(name, statistics, passed)).ToArray();
-        var report = new RobustnessReport(Strategy, Variant, "XAUUSD", clock.ToUtc(First), clock.ToUtc(Last), cases, passed) { CapitalMode = monthlyRestart ? CapitalReplayMode.IndependentMonthly : CapitalReplayMode.Continuous };
+        var report = new RobustnessReport(strategy, Variant, "XAUUSD", clock.ToUtc(First), clock.ToUtc(Last), cases, passed) { CapitalMode = monthlyRestart ? CapitalReplayMode.IndependentMonthly : CapitalReplayMode.Continuous };
         return writer.Finish(execution, Encoding.UTF8.GetBytes(ExperimentIdentity.Serialize(report)));
     }
 

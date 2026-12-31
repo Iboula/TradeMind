@@ -213,26 +213,30 @@ public sealed class SessionMomentumStrategy(TradeMind.MarketHistory.Application.
     }
 }
 
-/// <summary>
-/// Kronos foundation-model forecast (spec 014): at the hour, if the predicted one-hour move is larger than
-/// <c>thresholdAtr</c> times the ATR, trades in its direction; closes after one hour or at the stop/target.
-/// </summary>
-public sealed class KronosForecastStrategy(TimedSeries forecasts, decimal thresholdAtr = 0.5m, decimal stopAtr = 1m, decimal targetR = 10m, long holdSeconds = 3600) : IBarStrategy
+/// <summary>Diagnostic forecast replay: compare the predicted expiry price to the current known bid.</summary>
+public sealed class KronosForecastStrategy(KronosForecastSeries forecasts, decimal thresholdAtr = 0.5m, decimal stopAtr = 1m, decimal targetR = 10m) : IBarStrategy
 {
-    public string Name => $"kronos(move>{thresholdAtr}xATR, stop={stopAtr}xATR, target={targetR}R, exit {holdSeconds / 60} min)";
+    public string Name => $"kronos(move>{thresholdAtr}xATR, stop={stopAtr}xATR, target={targetR}R, exit at forecast expiry)";
 
     public StrategySignal? OnBarClose(IReadOnlyList<HistoricalBar> history, StrategyContext context)
     {
-        if (context.PositionOpen || history.Count < 20) return null;
+        if (context.PositionOpen || history.Count < 20 || context.DecisionTimeframeSeconds != 900 || context.Point <= 0) return null;
         var now = DataStrategy.CloseTime(history[^1], context);
-        var forecast = forecasts.AsOf(now);
-        // Only a forecast made exactly at this bar's close.
-        if (forecast is null || forecast.Value.AvailableAt != now) return null;
+        var forecast = forecasts.At(now);
+        if (forecast is not { } value || value.ExpiresAt <= now) return null;
         var atr = Indicators.AverageTrueRange(history, 14);
         if (atr is not > 0) return null;
-        var expectedPoints = forecast.Value.Value * history[^1].Close;
-        if (Math.Abs(expectedPoints) < thresholdAtr * atr.Value) return null;
-        return DataStrategy.Signal(history, expectedPoints > 0 ? TradeSide.Long : TradeSide.Short, stopAtr, targetR, $"Kronos predicts {forecast.Value.Value:P2} in one hour", holdSeconds);
+        var targetPoints = value.PredictedClose / context.Point;
+        var expectedPoints = targetPoints - history[^1].Close;
+        var threshold = thresholdAtr * atr.Value;
+        if (expectedPoints == 0 || Math.Abs(expectedPoints) < threshold) return null;
+        var side = expectedPoints > 0 ? TradeSide.Long : TradeSide.Short;
+        var signal = DataStrategy.Signal(history, side, stopAtr, targetR, "Kronos diagnostic forecast to fixed expiry", value.ExpiresAt - now);
+        return signal is null ? null : signal with
+        {
+            RequiredEntryTime = now,
+            EntryPriceLimit = side == TradeSide.Long ? targetPoints - threshold : targetPoints + threshold
+        };
     }
 }
 

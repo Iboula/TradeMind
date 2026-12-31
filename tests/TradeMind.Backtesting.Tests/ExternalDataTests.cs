@@ -73,22 +73,59 @@ public sealed class ExternalDataTests
     }
 
     [Fact]
-    public void TheKronosStrategyOnlyUsesAForecastMadeAtThisBarsClose()
+    public void KronosV2UsesOnlyTheDelayedDecisionAndTheRemainingHorizon()
     {
         var bars = Flat(40);
-        for (var index = 0; index < bars.Count; index++) bars[index] = bars[index] with { High = 100010, Low = 99990 };
-        var closeOf30 = bars[30].Time + 60;
-        // +0.1% predicted: 100 points, far above 0.5 x ATR (20 points).
-        var forecasts = new TimedSeries([new TimedValue(closeOf30, 0.001m)]);
-        var strategy = new KronosForecastStrategy(forecasts, 0.5m, 1m, 10m, 3600);
-        var context = new StrategyContext(0.01m, 60, false);
+        var start = bars[0].Time - bars[0].Time % 900;
+        for (var i = 0; i < bars.Count; i++)
+            bars[i] = bars[i] with { Time = start + i * 900L, High = 100010, Low = 99990 };
+        var now = bars[30].Time + 900;
+        var forecasts = new KronosForecastSeries([new KronosForecast(now - 900, now, now + 2700, 1001m)]);
+        var strategy = new KronosForecastStrategy(forecasts, 0.5m, 1m, 10m);
+        var context = new StrategyContext(0.01m, 900, false);
 
         Assert.Null(strategy.OnBarClose(bars[..30], context));
         var signal = strategy.OnBarClose(bars[..31], context);
         Assert.Null(strategy.OnBarClose(bars[..32], context));
-
         Assert.Equal(TradeSide.Long, signal!.Side);
-        Assert.Equal(3600, signal.MaxHoldingSeconds);
+        Assert.Equal(2700, signal.MaxHoldingSeconds);
+        Assert.Equal(now, signal.RequiredEntryTime);
+        Assert.Equal(100090m, signal.EntryPriceLimit);
+
+        // Forecast price is already below the current bid: the old origin return is not reused.
+        bars[30] = bars[30] with { High = 100250, Low = 99990, Close = 100200 };
+        Assert.Equal(TradeSide.Short, strategy.OnBarClose(bars[..31], context)!.Side);
+        Assert.Null(strategy.OnBarClose(bars[..31], context with { DecisionTimeframeSeconds = 60 }));
+    }
+
+    [Fact]
+    public void KronosReaderRefusesInstantaneousLegacyAndInvalidChronologies()
+    {
+        var clock = BrokerServerClock.NewYorkPlusSeven;
+        const string row = "2026-01-01T12:00:00Z,2026-01-01T12:15:00Z,2026-01-01T13:00:00Z,1000,1001";
+        var forecast = ExternalDataReaders.KronosForecasts([ExternalDataReaders.KronosHeader, row], clock).Single();
+        Assert.Equal(900, forecast.AvailableAt - forecast.Origin);
+        Assert.Equal(3600, forecast.ExpiresAt - forecast.Origin);
+        Assert.Equal(1001m, forecast.PredictedClose);
+        Assert.Throws<ArgumentException>(() => ExternalDataReaders.KronosForecasts(["forecast_utc,last_close,predicted_close_1h", row], clock).ToArray());
+        Assert.Throws<ArgumentException>(() => ExternalDataReaders.KronosForecasts([ExternalDataReaders.KronosHeader, row.Replace("12:15:00", "12:00:00")], clock).ToArray());
+        Assert.Throws<ArgumentException>(() => ExternalDataReaders.KronosForecasts([ExternalDataReaders.KronosHeader, row, row], clock).ToArray());
+        Assert.Throws<ArgumentException>(() => new KronosForecastSeries([forecast, forecast]));
+    }
+
+    [Fact]
+    public async Task ForecastFillMustStillSatisfyTimeAndPriceConstraints()
+    {
+        var bars = Flat(30);
+        var timed = new StrategySignal(TradeSide.Long, 100, 200, "forecast", 300) { RequiredEntryTime = bars[3].Time, EntryPriceLimit = 100000 };
+        var accepted = await RunAsync(bars, new ScriptedStrategy((3, timed)));
+        Assert.Equal(bars[3].Time + 300, Assert.Single(accepted.Trades).ExitTime);
+        var late = await RunAsync(bars, new ScriptedStrategy((3, timed with { RequiredEntryTime = bars[2].Time })));
+        var expensive = await RunAsync(bars, new ScriptedStrategy((3, timed with { EntryPriceLimit = 99999 })));
+        Assert.Empty(late.Trades);
+        Assert.Empty(expensive.Trades);
+        Assert.Empty(late.Opportunities);
+        Assert.Empty(expensive.Opportunities);
     }
 
     [Fact]

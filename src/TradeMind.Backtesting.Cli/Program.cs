@@ -94,10 +94,12 @@ public static class Program
             var clock = BrokerServerClock.NewYorkPlusSeven;
             var decisionSeconds = minutes * 60;
             var plainName = options.GetValueOrDefault("strategy", "donchian");
+            if (options.ContainsKey("kronos") && (dataset.Manifest.Instrument != "BTCUSD" || dataset.Manifest.BrokerSymbol != "BTCUSD" || minutes != 15))
+                throw new ArgumentException("Kronos replay requires VT Markets BTCUSD and M15 decisions.");
             var strategyFactory = validate
                 ? null
                 : options.TryGetValue("variant", out var variantLabel)
-                    ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock, evidence)).First(item => item.Label == variantLabel).Factory
+                    ? ReferenceStrategies.Variants(plainName, LoadExternalData(options, clock, evidence, dataset.Manifest.Sha256)).First(item => item.Label == variantLabel).Factory
                     : ReferenceStrategies.Create(plainName, seed);
 
             var lookahead = strategyFactory is null ? [] : LookaheadCheck.FindLookaheadAcrossCuts(strategyFactory, dataset.Bars, dataset.Manifest.Point, decisionSeconds);
@@ -116,7 +118,7 @@ public static class Program
             if (validate)
             {
                 var strategyName = options.GetValueOrDefault("strategy", "donchian");
-                var variants = ReferenceStrategies.Variants(strategyName, LoadExternalData(options, clock, evidence));
+                var variants = ReferenceStrategies.Variants(strategyName, LoadExternalData(options, clock, evidence, dataset.Manifest.Sha256));
                 foreach (var variant in variants)
                 {
                     var leak = LookaheadCheck.FindLookaheadAcrossCuts(variant.Factory, dataset.Bars, dataset.Manifest.Point, decisionSeconds);
@@ -216,7 +218,7 @@ public static class Program
             Console.Error.WriteLine($"REJECTED [{exception.Code}] {exception.Message}");
             return 2;
         }
-        catch (Exception exception) when (exception is ArgumentException or IOException or FormatException or InvalidOperationException or InvalidDataException)
+        catch (Exception exception) when (exception is ArgumentException or IOException or FormatException or InvalidOperationException or InvalidDataException or JsonException or KeyNotFoundException or OverflowException)
         {
             Console.Error.WriteLine($"ERROR {exception.Message}");
             return 1;
@@ -259,7 +261,7 @@ public static class Program
     /// External data (spec 012): --binance &lt;dir&gt; with fundingRate zips in fr/ and metrics zips in m/
     /// (from data.binance.vision, not committed), and --events &lt;macro calendar csv&gt;.
     /// </summary>
-    private static ExternalMarketData LoadExternalData(Dictionary<string, string> options, BrokerServerClock clock, ResearchEvidenceBundle? evidence)
+    private static ExternalMarketData LoadExternalData(Dictionary<string, string> options, BrokerServerClock clock, ResearchEvidenceBundle? evidence, string researchPayloadHash)
     {
         TimedSeries? funding = null, openInterest = null, ratio = null;
         if (options.TryGetValue("binance", out var directory))
@@ -278,12 +280,26 @@ public static class Program
             ? ExternalDataReaders.MacroEvents(EvidenceLines(eventsPath, "external-events", evidence), clock)
             : null;
         if (events is not null) ResearchDataBoundary.ValidateExternalTimes(events.Select(item => item.ServerTime));
-        TimedSeries? kronos = null;
+        KronosForecastSeries? kronos = null;
         if (options.TryGetValue("kronos", out var kronosPath))
         {
-            var forecasts = ExternalDataReaders.KronosForecasts(EvidenceLines(kronosPath, "external-kronos", evidence), clock).ToArray();
-            ResearchDataBoundary.ValidateExternalTimes(forecasts.Select(item => item.AvailableAt));
-            kronos = new TimedSeries(forecasts);
+            var bytes = File.ReadAllBytes(kronosPath);
+            using var provenance = JsonDocument.Parse(File.ReadAllText(kronosPath + ".provenance.json"));
+            var root = provenance.RootElement;
+            if (!root.TryGetProperty("schema_version", out var version) || version.GetInt32() != 2 ||
+                !root.GetProperty("diagnostic_only").GetBoolean() || root.GetProperty("availability_verified").GetBoolean() ||
+                root.GetProperty("instrument").GetString() != "BTCUSD" || root.GetProperty("broker_symbol").GetString() != "BTCUSD" ||
+                !string.Equals(root.GetProperty("payload_sha256").GetString(), researchPayloadHash, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(root.GetProperty("forecast_sha256").GetString(), Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), StringComparison.Ordinal))
+                throw new ArgumentException("Kronos v2 diagnostic provenance or research payload hash mismatch.");
+            var rows = System.Text.Encoding.UTF8.GetString(bytes).Split('\n');
+            var forecasts = ExternalDataReaders.KronosForecasts(rows.Where(line => line.Length > 0).Select(line => line.TrimEnd('\r')), clock).ToArray();
+            var delay = root.GetProperty("replay_delay_minutes").GetInt32();
+            if (forecasts.Length != root.GetProperty("forecast_count").GetInt32() ||
+                forecasts.Any(item => item.AvailableAt - item.Origin != delay * 60L))
+                throw new ArgumentException("Kronos v2 provenance count or replay delay mismatch.");
+            ResearchDataBoundary.ValidateExternalTimes(forecasts.SelectMany(item => new[] { item.Origin, item.AvailableAt, item.ExpiresAt }));
+            kronos = new KronosForecastSeries(forecasts);
         }
         IReadOnlyList<HistoricalBar>? reference = null;
         if (options.TryGetValue("reference", out var referencePath))
