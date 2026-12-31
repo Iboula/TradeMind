@@ -1,0 +1,56 @@
+{
+  "protocol": "prospective-signal-proposal-v1",
+  "status": "draft_requires_independent_anchor",
+  "research_only": true,
+  "market_access": false,
+  "execution_authorized": false,
+  "source": {
+    "stress_sha256": "33e29f374c9f6dec4f977074d51ed40e06568a9b185ee8281f1663bdb804e2fb",
+    "prior_summary_sha256": "dc1b9454735d1448d1c42650a5cbe32043710c0d209a0fe4a7e87bb547f3d201",
+    "current_summary_sha256": "92782044e4902ca42733bff3555c1a832f73a3bc28b459d8e35a9633ff973c20",
+    "research_commit": "27b5195e0482616adea06a247810662d2984768b"
+  },
+  "window": {
+    "start_server_day": "2027-01-11",
+    "end_exclusive_server_day": "2027-07-12",
+    "minimum_active_weeks": 20,
+    "minimum_observations": 100,
+    "decision_at_end_only": true
+  },
+  "design": {
+    "decision_minutes": 15,
+    "base_minutes": 1,
+    "currency": "EUR",
+    "capital_sizing": false,
+    "always_flat": true,
+    "greedy_nonoverlap": true,
+    "cost_multiplier": 2,
+    "primary_endpoint": "mean_net_points_per_disjoint_observation",
+    "primary_block_weeks": 2,
+    "bootstrap_draws": 20000,
+    "seed": 20261231,
+    "nominal_family_alpha": 0.05,
+    "one_sided_per_hypothesis_alpha": 0.025,
+    "leave_best_week_out_required": true,
+    "commission_proxy_per_lot_round_trip": "0",
+    "no_interim_outcomes": true
+  },
+  "hypotheses": [
+    {
+      "instrument": "XAUUSD",
+      "broker_symbol": "XAUUSD-VIP",
+      "strategy": "time-of-day",
+      "variant": "entry=03h, lookback=4 bars, target=1R",
+      "horizon_minutes": 60,
+      "spread_floor_points": 33
+    },
+    {
+      "instrument": "BTCUSD",
+      "broker_symbol": "BTCUSD",
+      "strategy": "rsi2-pullback",
+      "variant": "rsi=5, stop=1xATR, target=1R",
+      "horizon_minutes": 240,
+      "spread_floor_points": 1894
+    }
+  ]
+}

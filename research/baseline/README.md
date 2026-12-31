@@ -72,3 +72,12 @@ python research/baseline/signal_audit.py --plan data/vtmarkets/research-001/plan
 python research/baseline/signal_robustness.py --prior data/baseline/signal-audit-001 --current data/baseline/signal-audit-002 --output data/baseline/signal-stress-001.json
 ```
 For all 48 fixed combinations (including empty cases), show 1x/1.5x/2x costs in points, positive active weeks and leave-best-week-out at 2x. Resample whole active calendar weeks with replacement (20,000 deterministic draws, minimum 12 active weeks) and report the one-sided empirical lower quantile 0.05/48 at 2x. This is an exploratory descriptor, not a calibrated simultaneous confidence bound: weekly exchangeability is unverified, inactive weeks are not sampled, the historical period is repeatedly inspected, and costs/ticks are proxies. No candidate promotion or trading.
+
+
+## Prospective proposal (spec 035 — draft only)
+
+No historical stress lower bound was positive. Review the frozen two-hypothesis proposal and check its original report identity without accessing data:
+```cmd
+python research/baseline/check_prospective_proposal.py --proposal research/baseline/prospective-signal-proposal.json --stress data/baseline/signal-stress-001.json
+```
+A successful check is not registration, authorization, or evaluation. The proposed future window is valid only after the complete reviewed evaluator and plan receive an independent timestamped anchor before the start; otherwise replace the draft with a new future-only window. Existing protected evaluation remains locked.
