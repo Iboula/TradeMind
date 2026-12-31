@@ -40,3 +40,14 @@ Limitations: the random-entry statistic is not a calibrated null, and the data a
 Version 3: decision buckets require every aligned M1 (or M5 for generic engine use) observation before a decision is admitted. Incomplete observed nonterminal buckets are discarded and their count is reported. Open positions still use each observed base bar for exits and valuation. No synthetic candles, no arbitrary deletion of extreme prices, and no assumption that a missing BTC CFD interval is a market holiday. Rolling indicators may still span valid complete bars separated by a gap. Compare only results produced under the same protocol; existing version 2 data are not directly comparable.
 
 Cost sensitivity: a demo statement with zero observed commission can support a clearly labeled zero-commission exploratory scenario, not a claim about historical/real fees. Use the observed p99 of M1 minimum spreads as a documented proxy, not actual executable spread. Positive cost stress and verified historical ticks/commission are separate requirements before confirmation. Do not change risk or capital to make a losing strategy appear profitable.
+
+
+## Capital feasibility diagnostic (spec 032)
+
+The completed 100 EUR v3 baseline is the immutable parent of this exploratory matrix. Replay each selected label on the identical historical 40% window, with the same costs and risk engine, at simulated 100/300/1000/3000 EUR. First reproduce all statistics at 100 EUR for each case; a mismatch blocks its higher-capital replays. Verify baseline report hashes, input/build hashes, dates, label and signal accounting. No tuning, refills, protected data, external data, random comparison, candidate promotion or edge verdict. The 64 replays are descriptive and dependent; they do not establish an optimal capital or isolate direction quality from selection/position occupancy. Rejection codes report the first reason recorded by the engine, not every contributing condition.
+
+From the repository root after building Release:
+```cmd
+python research/baseline/diagnose.py --plan data/vtmarkets/research-001/plan.exploratory-v3.json --baseline data/baseline/run-001 --output data/baseline/diagnostic-001
+```
+Use the same machine/paths and culture as the baseline (variant labels are culture-dependent in the current CLI). Keep results local and upload only reviewed diagnostics; never commit datasets or account credentials. The summary records all completed/failed/blocked cases and report hashes. A successful exit only attests completion, not profitability.

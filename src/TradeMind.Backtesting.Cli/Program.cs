@@ -33,11 +33,13 @@ public static class Program
             return ExperimentCommands.Run(args);
         var command = args.Length > 0 && args[0] is "validate" or "confirm" or "walk-forward" or "holdout" or "robustness" or "forward" ? args[0] : null;
         var validate = command is not null;
-        var options = ParseOptions(validate ? args[1..] : args);
+        var diagnostic = args.Length > 0 && args[0] == "diagnose";
+        var options = ParseOptions(validate || diagnostic ? args[1..] : args);
         if (options is null || !options.TryGetValue("bars", out var barsPath) || !options.TryGetValue("spec", out var specPath))
             return Usage();
         try
         {
+            if (diagnostic) ValidateDiagnosticOptions(options);
             // Until experiment registration and atomic trial reservations exist, do not open protected data.
             if (command is "holdout" or "forward")
                 throw new ArgumentException("Protected evaluation is temporarily locked until the registered evaluation runner is implemented.");
@@ -115,6 +117,14 @@ public static class Program
                 instrument, capital, profile, dataset.Manifest.Point,
                 new BacktestCosts(spread, commission, contract.SwapLong, contract.SwapShort),
                 decisionSeconds, clock);
+            if (diagnostic)
+            {
+                var report = await CapitalDiagnostic.RunAsync(dataset, plainName, options["variant"], strategyFactory!, settings, CancellationToken.None).ConfigureAwait(false);
+                await using var diagnosticStream = new FileStream(options["out"], FileMode.CreateNew, FileAccess.Write);
+                await JsonSerializer.SerializeAsync(diagnosticStream, report, Json).ConfigureAwait(false);
+                Console.WriteLine($"Diagnostic only: {report.Instrument} {report.Strategy}, capital {capital}, {report.OutOfSample.Trades} trades, {report.OutOfSample.RejectedSignals} refused. No edge verdict.");
+                return 0;
+            }
             if (validate)
             {
                 var strategyName = options.GetValueOrDefault("strategy", "donchian");
@@ -339,6 +349,21 @@ public static class Program
         }
     }
 
+    private static void ValidateDiagnosticOptions(Dictionary<string, string> options)
+    {
+        string[] required = ["bars", "spec", "strategy", "variant", "capital", "spread", "commission", "timeframe", "out"];
+        string[] families = ["donchian", "opening-range", "ema-pullback", "squeeze-breakout", "rsi2-pullback", "time-of-day", "rsi2-calm", "ict-liquidity"];
+        if (options.Count != required.Length || required.Any(key => !options.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value)))
+            throw new ArgumentException("diagnose requires only the explicit baseline options; no external data, custom windows, restarts or evidence.");
+        var spread = Number(options, "spread", 0);
+        if (!families.Contains(options["strategy"], StringComparer.Ordinal) ||
+            Number(options, "timeframe", 0) != 15 ||
+            Number(options, "capital", 0) is not (100m or 300m or 1000m or 3000m) ||
+            spread <= 0 || spread != decimal.Truncate(spread) ||
+            Number(options, "commission", -1) < 0)
+            throw new ArgumentException("diagnose requires a fixed price family, M15, an enumerated simulation capital and explicit nonnegative costs.");
+    }
+
     private static long ServerDay(string text) =>
         new DateTimeOffset(DateTime.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture), TimeSpan.Zero).ToUnixTimeSeconds();
 
@@ -361,12 +386,14 @@ public static class Program
     {
         Console.Error.WriteLine("""
             Usage:
-              trademind-backtest [validate|confirm|walk-forward|robustness] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
+              trademind-backtest [validate|confirm|walk-forward|robustness|diagnose] --bars <bars.manifest.json> --spec <SYMBOL_spec.json>
                                  [--strategy donchian|opening-range|ema-pullback|random] [--seed 1] [--timeframe 15]
                                  [--capital 300] [--spread <points>] [--commission 0] [--out result.json]
             validate: tunes the strategy's parameter grid on the first 60% (--split), runs the best variant once on the
             rest, and compares it with random entries (--random-runs 200) and a bootstrap interval (--min-trades 30).
             --research-family-size N: exploratory validate only, random benchmark threshold 0.05/N (not a calibrated null).
+            diagnose: replay an explicit baseline variant on the same 40% historical window once, with a fixed simulated capital
+            (100/300/1000/3000), explicit M15 and costs, and --out <new JSON>. No tuning, random benchmark or edge verdict.
             confirm: runs one frozen variant (--variant "<label>") on the whole window, same criteria, no tuning;
             --restart monthly (validate or confirm) pools independent refilled accounts; diagnostic only.
             walk-forward: tunes on --train 6 months, tests the next --test 2, rolls forward; monthly independent accounts, diagnostic only.
