@@ -1,0 +1,5 @@
+# 029 — Kronos causal diagnostic replay and VT Markets identity
+
+Use confirmed VT Markets symbols XAUUSD-VIP (canonical XAUUSD) and BTCUSD (canonical BTCUSD). Match broker symbol and server in each market manifest and contract; both demo exports must have the same recorded server and research-only range. Never infer broker identity or actual costs from symbol labels.
+
+Forecast v2 separates UTC origin, modeled availability (one explicit 15/30/45 minute delay for an entire run), fixed expiry (origin + 60 minutes) and predicted absolute quote-unit close. Old instant-availability files are refused. Skip ambiguous DST or protected-range horizons. Sidecar must match file and research payload hashes, time delay and row count. The strategy reads only at the exact modeled availability with M15 decisions; evaluates predicted quote price relative to latest known bid and ATR; rejects a prospective fill at a different time or outside the bid limit. Holding period is remaining horizon; if quote missing at expiry, exit at next observed price. No claim of live availability or training provenance. Confirmation, robustness and protected operations remain locked.

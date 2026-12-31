@@ -13,6 +13,7 @@ from pathlib import Path
 FAMILIES = ("donchian", "opening-range", "ema-pullback", "squeeze-breakout",
             "rsi2-pullback", "time-of-day", "rsi2-calm", "ict-liquidity")
 INSTRUMENTS = ("XAUUSD", "BTCUSD")
+BROKER_SYMBOLS = {"XAUUSD": "XAUUSD-VIP", "BTCUSD": "BTCUSD"}
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 END = datetime(2026, 9, 1, tzinfo=timezone.utc)
 FAMILY_SIZE = len(FAMILIES) * len(INSTRUMENTS)
@@ -77,6 +78,7 @@ def preflight(plan_path: Path) -> dict:
         contract_path = (plan_path.parent / item["contract"]).resolve()
         m = document(manifest_path)
         if (m["schema_version"] != 1 or m["dataset"] != "bars" or m["instrument"] != instrument
+                or m["broker_symbol"] != BROKER_SYMBOLS[instrument]
                 or m["source"]["account"] != "demo" or m["time_basis"] != "broker_server_time"
                 or m["timeframe"] != "M1" or m["price_unit"] != "points"
                 or timestamp(m["requested_from"]) != START or timestamp(m["requested_to"]) != END):
@@ -88,6 +90,9 @@ def preflight(plan_path: Path) -> dict:
         spec = document(contract_path)
         contract = spec["specification"]
         if (spec["schema_version"] != 1 or spec["source"]["account"] != "demo"
+                or contract["broker_symbol"] != BROKER_SYMBOLS[instrument]
+                or spec["source"]["server"] != m["source"]["server"]
+                or not m["source"]["server"].strip()
                 or contract["instrument"] != instrument or contract["account_currency"] != currency
                 or Decimal(contract["point"]) != Decimal(m["point"])):
             raise ValueError(f"{instrument}: contract and dataset disagree")
@@ -97,11 +102,14 @@ def preflight(plan_path: Path) -> dict:
         if not isinstance(item["cost_source"], str) or not item["cost_source"].strip() or item["cost_source"].startswith("EXAMPLE ONLY"):
             raise ValueError("Record the source of commission and spread")
         prepared[instrument] = {
+            "broker_symbol": BROKER_SYMBOLS[instrument], "broker_server": m["source"]["server"],
             "manifest": str(manifest_path), "contract": str(contract_path), "payload": str(payload),
             "manifest_sha256": sha256(manifest_path), "contract_sha256": sha256(contract_path),
             "payload_sha256": m["sha256"].lower(), "spread_points": spread,
             "commission_per_lot": number(item["commission_per_lot"]), "cost_source": item["cost_source"],
         }
+    if len({item["broker_server"] for item in prepared.values()}) != 1:
+        raise ValueError("Both instruments must use the same demo server")
     for item in prepared.values():
         verify_inputs(item)
     return {"account_currency": currency, "capital": capital, "markets": prepared,

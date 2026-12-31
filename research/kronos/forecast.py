@@ -15,6 +15,7 @@ from pathlib import Path
 
 RESERVED = datetime(2026, 9, 1, tzinfo=timezone.utc)  # server wall time encoded as epoch
 UTC_END = datetime(2026, 8, 31, 21, tzinfo=timezone.utc)  # New York+7 in August
+HEADER = ["origin_utc", "available_utc", "expires_utc", "last_close", "predicted_close_1h"]
 LOOKBACK = 256
 PRED_LEN = 4
 BATCH = 32
@@ -25,6 +26,26 @@ def utc(value):
     if result.utcoffset() is None:
         raise ValueError("Explicit timezone required")
     return result.astimezone(timezone.utc)
+
+
+def replay_times(origin, delay_minutes):
+    if origin.utcoffset() is None:
+        raise ValueError("Explicit timezone required")
+    origin = origin.astimezone(timezone.utc)
+    if delay_minutes not in (15, 30, 45) or origin.minute or origin.second or origin.microsecond:
+        raise ValueError("Require a UTC hourly origin and explicit 15/30/45 minute replay delay")
+    available = origin + timedelta(minutes=delay_minutes)
+    expiry = origin + timedelta(hours=1)
+    if expiry >= UTC_END:
+        raise ValueError("Forecast horizon reaches reserved period")
+    # Broker wall-clock encoding cannot represent a repeated hour unambiguously.
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo("America/New_York")
+    local = [instant.astimezone(zone) for instant in (origin, available, expiry)]
+    if (len({instant.utcoffset() for instant in local}) != 1
+            or any(instant.replace(fold=0).utcoffset() != instant.replace(fold=1).utcoffset() for instant in local)):
+        raise ValueError("Forecast horizon crosses an ambiguous broker clock transition")
+    return tuple(instant.strftime("%Y-%m-%dT%H:%M:%SZ") for instant in (origin, available, expiry))
 
 
 def file_hash(path):
@@ -66,7 +87,7 @@ def research_manifest(path):
     """Check metadata before opening the gzip; never accept mixed/protected exports."""
     path = Path(path).resolve()
     m = json.loads(path.read_text(encoding="utf-8-sig"))
-    if (m["schema_version"] != 1 or m["dataset"] != "bars" or m["instrument"] != "BTCUSD"
+    if (m["schema_version"] != 1 or m["dataset"] != "bars" or m["instrument"] != "BTCUSD" or m["broker_symbol"] != "BTCUSD"
             or m["source"]["account"] != "demo" or m["time_basis"] != "broker_server_time"
             or m["timeframe"] != "M1" or m["price_unit"] != "points"):
         raise ValueError("Expected a BTCUSD demo M1 research manifest")
@@ -111,6 +132,7 @@ def main():
     parser.add_argument("--model-sha256", required=True)
     parser.add_argument("--tokenizer-dir", type=Path, required=True)
     parser.add_argument("--tokenizer-sha256", required=True)
+    parser.add_argument("--replay-delay-minutes", required=True, type=int, choices=(15, 30, 45))
     args = parser.parse_args()
     start, end = utc(args.start), utc(args.end)
     if (start >= end or end > UTC_END or start.minute or start.second or start.microsecond
@@ -164,8 +186,14 @@ def main():
     m15 = resampler.agg({"open": "first", "high": "max", "low": "min", "close": "last", "tick_volume": "sum"})
     m15 = m15.loc[resampler.size() == 15].dropna().rename(columns={"tick_volume": "volume"})
     times = pd.date_range(start, end, freq="1h", inclusive="left")
-    times = times[times + pd.Timedelta(hours=1) <= pd.Timestamp(UTC_END)]
-    jobs = list(complete_windows(m15.index, times))
+    times = times[times + pd.Timedelta(hours=1) < pd.Timestamp(UTC_END)]
+    jobs = []
+    for t, last in complete_windows(m15.index, times):
+        try:
+            replay_times(t, args.replay_delay_minutes)
+        except ValueError:
+            continue
+        jobs.append((t, last))
     if args.limit is not None:
         jobs = jobs[:args.limit]
     if not jobs:
@@ -180,7 +208,7 @@ def main():
     batch_timings = []
     with args.output.open("x", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["forecast_utc", "last_close", "predicted_close_1h", "predicted_high_1h", "predicted_low_1h"])
+        w.writerow(HEADER)
         for i in range(0, len(jobs), BATCH):
             chunk = jobs[i:i + BATCH]
             dfs, xs, ys = [], [], []
@@ -197,7 +225,7 @@ def main():
             if len(preds) != len(chunk):
                 raise ValueError("Model returned an incomplete batch")
             for (t, last), p in zip(chunk, preds):
-                w.writerow([t.strftime("%Y-%m-%dT%H:%M:%SZ"), m15["close"].iloc[last], p["close"].iloc[-1], p["high"].max(), p["low"].min()])
+                w.writerow([*replay_times(t, args.replay_delay_minutes), m15["close"].iloc[last], p["close"].iloc[-1]])
             f.flush()
     require_commit(args.model_source, args.source_commit)
     require_snapshot(args.model_dir, args.model_sha256)
@@ -205,7 +233,8 @@ def main():
     if file_hash(args.manifest) != manifest_sha or file_hash(bars_path) != payload_sha:
         raise ValueError("Research inputs changed during generation")
     evidence = {
-        "schema_version": 1, "diagnostic_only": True,
+        "schema_version": 2, "diagnostic_only": True,
+        "instrument": "BTCUSD", "broker_symbol": "BTCUSD", "replay_delay_minutes": args.replay_delay_minutes,
         "availability_verified": False, "training_cutoff_verified": False,
         "source_commit": args.source_commit, "model_snapshot_sha256": args.model_sha256,
         "tokenizer_snapshot_sha256": args.tokenizer_sha256, "manifest_sha256": manifest_sha,

@@ -22,14 +22,14 @@ class BaselineTests(unittest.TestCase):
             payload.write_bytes(b"test bytes")
             manifest = self.root / f"{symbol}.manifest.json"
             self.write(manifest, {
-                "schema_version": 1, "dataset": "bars", "instrument": symbol, "source": {"account": "demo"},
+                "schema_version": 1, "dataset": "bars", "instrument": symbol, "broker_symbol": run.BROKER_SYMBOLS[symbol], "source": {"account": "demo", "server": "VTMarkets-Demo"},
                 "time_basis": "broker_server_time", "timeframe": "M1", "price_unit": "points",
                 "requested_from": run.START.isoformat(), "requested_to": run.END.isoformat(),
                 "file": payload.name, "sha256": hashlib.sha256(b"test bytes").hexdigest(), "point": "0.01"
             })
             contract = self.root / f"{symbol}_spec.json"
-            self.write(contract, {"schema_version": 1, "source": {"account": "demo"},
-                                  "specification": {"instrument": symbol, "account_currency": "EUR", "point": "0.01"}})
+            self.write(contract, {"schema_version": 1, "source": {"account": "demo", "server": "VTMarkets-Demo"},
+                                  "specification": {"instrument": symbol, "broker_symbol": run.BROKER_SYMBOLS[symbol], "account_currency": "EUR", "point": "0.01"}})
             markets[symbol] = {"manifest": manifest.name, "contract": contract.name,
                                "spread_points": 20, "commission_per_lot": "0", "cost_source": "synthetic"}
         self.write(self.plan_path, {"account_currency": "EUR", "capital": 300, "markets": markets})
@@ -45,6 +45,31 @@ class BaselineTests(unittest.TestCase):
         m["requested_to"] = "2026-09-02T00:00:00Z"
         self.write(path, m)
         with self.assertRaisesRegex(ValueError, "separate demo M1"):
+            run.preflight(self.plan_path)
+
+    def test_exact_vt_markets_symbols_and_server(self):
+        plan = run.preflight(self.plan_path)
+        self.assertEqual(plan["markets"]["XAUUSD"]["broker_symbol"], "XAUUSD-VIP")
+        self.assertEqual(plan["markets"]["BTCUSD"]["broker_symbol"], "BTCUSD")
+        path = self.root / "BTCUSD_spec.json"
+        spec = run.document(path)
+        spec["source"]["server"] = "Different-Demo"
+        self.write(path, spec)
+        with self.assertRaisesRegex(ValueError, "contract and dataset disagree"):
+            run.preflight(self.plan_path)
+        spec["source"]["server"] = "VTMarkets-Demo"
+        spec["specification"]["broker_symbol"] = "BTCUSD-VIP"
+        self.write(path, spec)
+        with self.assertRaisesRegex(ValueError, "contract and dataset disagree"):
+            run.preflight(self.plan_path)
+        spec["specification"]["broker_symbol"] = "BTCUSD"
+        spec["source"]["server"] = "Different-Demo"
+        self.write(path, spec)
+        manifest = self.root / "BTCUSD.manifest.json"
+        m = run.document(manifest)
+        m["source"]["server"] = "Different-Demo"
+        self.write(manifest, m)
+        with self.assertRaisesRegex(ValueError, "same demo server"):
             run.preflight(self.plan_path)
 
     def test_example_costs_refused(self):

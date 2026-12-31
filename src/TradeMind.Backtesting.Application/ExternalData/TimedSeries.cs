@@ -53,6 +53,32 @@ public sealed class TimedSeries
     }
 }
 
+/// <summary>Diagnostic replay forecast; prices are in quote units, times in broker-server seconds.</summary>
+public readonly record struct KronosForecast(long Origin, long AvailableAt, long ExpiresAt, decimal PredictedClose);
+
+/// <summary>Only the exact preregistered availability instant may be used; never carry a stale forecast forward.</summary>
+public sealed class KronosForecastSeries
+{
+    private readonly Dictionary<long, KronosForecast> forecasts = new();
+
+    public KronosForecastSeries(IEnumerable<KronosForecast> values)
+    {
+        int? delay = null;
+        foreach (var value in values)
+        {
+            var seconds = value.AvailableAt - value.Origin;
+            if (seconds is not (900 or 1800 or 2700) || value.ExpiresAt - value.Origin != 3600
+                || value.PredictedClose <= 0 || (delay is not null && delay != seconds)
+                || !forecasts.TryAdd(value.AvailableAt, value))
+                throw new ArgumentException("Invalid, duplicate or mixed-delay Kronos forecast.");
+            delay = (int)seconds;
+        }
+        if (forecasts.Count == 0) throw new ArgumentException("No Kronos forecasts.");
+    }
+
+    public KronosForecast? At(long serverTime) => forecasts.TryGetValue(serverTime, out var value) ? value : null;
+}
+
 /// <summary>A scheduled macro release at a server time.</summary>
 public sealed record MacroEvent(long ServerTime, string Name);
 
@@ -62,7 +88,7 @@ public sealed record ExternalMarketData(
     TimedSeries? OpenInterest,
     TimedSeries? RetailLongShortRatio,
     IReadOnlyList<MacroEvent>? MacroEvents,
-    TimedSeries? KronosReturn = null,
+    KronosForecastSeries? Kronos = null,
     IReadOnlyList<TradeMind.MarketHistory.Domain.HistoricalBar>? ReferenceBars = null)
 {
     public static ExternalMarketData None { get; } = new(null, null, null, null);
@@ -101,20 +127,44 @@ public static class ExternalDataReaders
         }
     }
 
-    /// <summary>
-    /// Kronos forecast CSV (research/kronos): forecast_utc, last_close, predicted_close_1h, ... The forecast made
-    /// at forecast_utc uses only bars closed by then; the value is the predicted one-hour return.
-    /// </summary>
-    public static IEnumerable<TimedValue> KronosForecasts(IEnumerable<string> lines, BrokerServerClock clock)
+    public const string KronosHeader = "origin_utc,available_utc,expires_utc,last_close,predicted_close_1h";
+
+    /// <summary>Version 2 diagnostic replay only. Legacy instantaneous forecasts are refused.</summary>
+    public static IEnumerable<KronosForecast> KronosForecasts(IEnumerable<string> lines, BrokerServerClock clock)
     {
         ArgumentNullException.ThrowIfNull(clock);
-        foreach (var line in DataLines(lines))
+        using var rows = lines.GetEnumerator();
+        if (!rows.MoveNext() || rows.Current.Trim() != KronosHeader)
+            throw new ArgumentException("Expected Kronos v2 origin/availability/expiry CSV.");
+        DateTimeOffset Parse(string value) => DateTimeOffset.ParseExact(value, "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+        long Server(DateTimeOffset utc)
         {
-            var parts = line.Split(',');
-            var last = decimal.Parse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture);
-            var predicted = decimal.Parse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture);
-            if (last <= 0) continue;
-            yield return new TimedValue(ServerSeconds(DateTimeOffset.Parse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal), clock), (predicted / last) - 1);
+            var time = clock.FromUtc(utc);
+            if (clock.ToUtc(time) != utc) throw new ArgumentException("Ambiguous Kronos server time.");
+            return time;
+        }
+        DateTimeOffset? previous = null;
+        while (rows.MoveNext())
+        {
+            var parts = rows.Current.Split(',');
+            if (parts.Length != 5) throw new ArgumentException("Invalid Kronos v2 row.");
+            var origin = Parse(parts[0]);
+            var available = Parse(parts[1]);
+            var expiry = Parse(parts[2]);
+            var delay = (available - origin).TotalMinutes;
+            var last = decimal.Parse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture);
+            var predicted = decimal.Parse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (origin.Minute != 0 || origin.Second != 0 || (previous is { } prior && origin <= prior)
+                || delay is not (15 or 30 or 45) || expiry != origin.AddHours(1) || last <= 0 || predicted <= 0)
+                throw new ArgumentException("Invalid Kronos forecast chronology or price.");
+            var start = Server(origin);
+            var ready = Server(available);
+            var end = Server(expiry);
+            if (end - start != 3600 || ready - start != delay * 60)
+                throw new ArgumentException("Kronos horizon crosses a server clock transition.");
+            previous = origin;
+            yield return new KronosForecast(start, ready, end, predicted);
         }
     }
 

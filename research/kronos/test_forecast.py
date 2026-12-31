@@ -17,7 +17,7 @@ class KronosCausalityTests(unittest.TestCase):
         self.payload.write_bytes(b"test")
         self.manifest = self.root / "bars.manifest.json"
         self.metadata = {
-            "schema_version": 1, "dataset": "bars", "instrument": "BTCUSD",
+            "schema_version": 1, "dataset": "bars", "instrument": "BTCUSD", "broker_symbol": "BTCUSD",
             "source": {"account": "demo"}, "time_basis": "broker_server_time",
             "timeframe": "M1", "price_unit": "points", "point": "0.1",
             "requested_from": "2026-01-01T00:00:00Z",
@@ -27,6 +27,18 @@ class KronosCausalityTests(unittest.TestCase):
 
     def write(self):
         self.manifest.write_text(json.dumps(self.metadata), encoding="utf-8")
+
+    def test_replay_expiry_is_fixed_and_latency_is_explicit(self):
+        origin = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        self.assertEqual(forecast.replay_times(origin, 15),
+                         ("2026-01-01T12:00:00Z", "2026-01-01T12:15:00Z", "2026-01-01T13:00:00Z"))
+        self.assertEqual(forecast.replay_times(origin, 45)[1], "2026-01-01T12:45:00Z")
+        with self.assertRaises(ValueError):
+            forecast.replay_times(origin, 0)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            forecast.replay_times(forecast.UTC_END - timedelta(hours=1), 15)
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            forecast.replay_times(datetime(2025, 11, 2, 5, tzinfo=timezone.utc), 15)
 
     def test_snapshot_pin_detects_file_and_path_changes(self):
         directory = self.root / "model"

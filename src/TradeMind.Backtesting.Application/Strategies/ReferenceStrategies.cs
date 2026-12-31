@@ -130,7 +130,7 @@ public static class ReferenceStrategies
                 [.. from threshold in new[] { 0.25m, 0.5m, 1m }
                     from stop in new[] { 1m, 1.5m }
                     from target in new[] { 1.5m, 10m }
-                    select V($"move>{threshold}xATR, stop={stop}xATR, {(target == 10m ? "exit 60 min" : $"target={target}R or 60 min")}", k => _ => new KronosForecastStrategy(Need(data.KronosReturn, "Kronos forecasts (--kronos)"), threshold * k, stop * k, target == 10m ? 10m : target * k, 3600))],
+                    select V($"move>{threshold}xATR, stop={stop}xATR, {(target == 10m ? "exit at expiry" : $"target={target}R or expiry")}", k => _ => new KronosForecastStrategy(Need(data.Kronos, "Kronos forecasts (--kronos)"), threshold * k, stop * k, target == 10m ? 10m : target * k))],
             "intraday-momentum" =>
                 [.. from first in new[] { 30, 60 }
                     from hold in new[] { 30, 60 }
