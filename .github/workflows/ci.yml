@@ -35,6 +35,10 @@ jobs:
       - name: Test
         run: python -m pytest
 
+      - name: Research baseline regression tests
+        working-directory: .
+        run: python -m unittest discover -s research/baseline -p 'test_*.py'
+
   quality:
     name: Restore, build, test and coverage
     runs-on: ubuntu-latest
