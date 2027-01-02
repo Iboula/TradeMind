@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <EmbeddedResource Include="../../research/baseline/prospective-signal-proposal.json"
+                      LogicalName="TradeMind.ResearchDashboard.Proposal.json" />
+  </ItemGroup>
+</Project>
