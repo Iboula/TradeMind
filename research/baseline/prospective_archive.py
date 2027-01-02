@@ -8,7 +8,9 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import json
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import prospective_capture as capture
@@ -26,6 +28,23 @@ def _read(path: Path, limit: int) -> bytes:
     if len(content) > limit:
         raise ValueError("Archive member exceeds size bound")
     return content
+
+
+
+def _static_digest(static):
+    # Canonicalize exact decimals without context rounding or expanding exponents.
+    normalized = []
+    for value in static:
+        if isinstance(value, Decimal):
+            sign, digits, exponent = value.as_tuple()
+            digits = list(digits)
+            while len(digits) > 1 and digits[-1] == 0:
+                digits.pop()
+                exponent += 1
+            normalized.append([sign, digits, exponent])
+        else:
+            normalized.append(value)
+    return quality._digest(json.dumps(normalized, separators=(",", ":")).encode())
 
 
 def verify_archive(directory: Path, hypothesis, week: int, schedule) -> dict:
@@ -53,7 +72,7 @@ def verify_archive(directory: Path, hypothesis, week: int, schedule) -> dict:
             raise ValueError("Archive member digest mismatch")
     export = quality.WeekExport(data[stem + ".manifest.json"], data["contract.json"], data[stem + ".csv.gz"])
     expected, calendar_digest = quality.calendar(schedule)
-    _, report = quality._read_week(hypothesis, week, export, expected)
+    static, report = quality._read_week(hypothesis, week, export, expected)
     if any(d["missing_minutes"] or d["unexpected_minutes"] or d["zero_spread_minutes"]
            for d in report["days"]):
         raise ValueError("Archive coverage or spread review required")
@@ -112,9 +131,10 @@ def verify_archive(directory: Path, hypothesis, week: int, schedule) -> dict:
     with gzip.GzipFile(fileobj=io.BytesIO(export.payload)) as archive:
         if archive.read(quality.MAX_CSV_BYTES + 1) != text.getvalue().encode():
             raise ValueError("Raw evidence does not reproduce archived bars")
+    static_digest = _static_digest(static)
     return {"protocol": "prospective-archive-replay-draft-v1", "status": "mechanical_replay_passed",
             "research_only": True, "registration_verified": False, "provenance_verified": False,
             "fixed_end_verified": False, "execution_authorized": False,
             "instrument": hypothesis[0], "week_start": start.isoformat(),
             "index_sha256": quality._digest(index_data), "calendar_sha256": calendar_digest,
-            "rows": len(bars)}
+            "rows": len(bars), "static_contract_sha256": static_digest}
