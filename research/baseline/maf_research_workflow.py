@@ -3,8 +3,6 @@
 No market connector or framework tools. Run offline describe by default; live
 provider calls require explicit opt-in and retain the spec 042 call budget.
 """
-from __future__ import annotations
-
 import argparse
 import asyncio
 import json
@@ -117,7 +115,9 @@ def main():
             print(json.dumps(smoke_test(),indent=2))
             return 0
         except Exception as exc:
-            print(f"REFUSED: {type(exc).__name__}; install and verify the optional Agent Framework SDK",file=sys.stderr)
+            # Synthetic evidence and fake adapters only: safe to surface the actual SDK failure.
+            import traceback
+            traceback.print_exc()
             return 1
     if not args.call_models:
         print(json.dumps(describe(),indent=2))
