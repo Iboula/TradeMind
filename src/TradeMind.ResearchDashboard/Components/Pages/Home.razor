@@ -1,0 +1,51 @@
+@page "/"
+@inject ResearchSnapshot Snapshot
+
+<PageTitle>TradeMind — Suivi de recherche</PageTitle>
+<main>
+    <header class="top">
+        <span class="brand">TradeMind <span>AI Lab</span></span>
+        <span class="mode">LECTURE SEULE</span>
+    </header>
+    <section class="intro">
+        <div>
+            <p class="eyebrow">G2 · Validation statistique</p>
+            <h1>Suivi de recherche</h1>
+            <p>Protocole prospectif proposé, non enregistré. Aucun résultat prospectif n'est disponible.</p>
+        </div>
+        <div class="gate" role="status"><strong>G3 verrouillé</strong><span>Preuves indépendantes et validation G2 requises.</span></div>
+    </section>
+    <section aria-labelledby="window-title" class="panel">
+        <h2 id="window-title">Fenêtre proposée (jour serveur)</h2>
+        <div class="metrics">
+            <div><span>Début proposé</span><strong>@Snapshot.StartServerDay</strong></div>
+            <div><span>Fin exclusive</span><strong>@Snapshot.EndExclusiveServerDay</strong></div>
+            <div><span>Semaines actives minimum</span><strong>@Snapshot.MinimumActiveWeeks</strong></div>
+            <div><span>Observations minimum</span><strong>@Snapshot.MinimumObservations</strong></div>
+        </div>
+        <p class="note">Décision uniquement en fin de fenêtre, si le protocole est enregistré et les preuves vérifiées. Aucune mesure intermédiaire.</p>
+    </section>
+    <section aria-labelledby="hypotheses-title" class="panel">
+        <h2 id="hypotheses-title">Hypothèses figées dans le brouillon</h2>
+        <div class="hypotheses">
+            @foreach (var hypothesis in Snapshot.Hypotheses)
+            {
+                <article>
+                    <h3>@hypothesis.Instrument</h3>
+                    <p>@hypothesis.Strategy</p>
+                    <span>Horizon : @hypothesis.HorizonMinutes min</span>
+                </article>
+            }
+        </div>
+    </section>
+    <section aria-labelledby="checks-title" class="panel">
+        <h2 id="checks-title">Conditions non vérifiées</h2>
+        <ul class="checks">
+            <li>Revue indépendante du plan et de l'évaluateur</li>
+            <li>Ancrage externe horodaté avant le début</li>
+            <li>Preuves de disponibilité et de qualité des données</li>
+            <li>Évaluation finale et décision G2</li>
+        </ul>
+    </section>
+    <footer>Pas de prix en direct, d'appel aux modèles, de paper trading ou d'ordre. Cette prévisualisation n'est pas une autorisation.</footer>
+</main>
