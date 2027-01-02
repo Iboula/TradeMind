@@ -1,0 +1,40 @@
+{
+  "protocol": "prospective-causal-marker-draft-v1",
+  "research_only": true,
+  "coverage_verified": false,
+  "independent_causality_verified": false,
+  "registration_verified": false,
+  "fixed_end_verified": false,
+  "evaluation_authorized": false,
+  "execution_authorized": false,
+  "markets": [
+    {
+      "instrument": "XAUUSD",
+      "strategy": "time-of-day",
+      "horizon_minutes": 60,
+      "spread_floor_points": 33,
+      "markers": [
+        {
+          "entry_timestamp": 1799626500,
+          "side": 1
+        }
+      ],
+      "signals": 2,
+      "skipped_after_gap": 1
+    },
+    {
+      "instrument": "BTCUSD",
+      "strategy": "rsi2-pullback",
+      "horizon_minutes": 240,
+      "spread_floor_points": 1894,
+      "markers": [
+        {
+          "entry_timestamp": 1799627400,
+          "side": -1
+        }
+      ],
+      "signals": 1,
+      "skipped_after_gap": 0
+    }
+  ]
+}
