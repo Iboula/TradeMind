@@ -11,4 +11,8 @@
     <ProjectReference Include="..\..\src\TradeMind.Backtesting.Application\TradeMind.Backtesting.Application.csproj" />
     <ProjectReference Include="..\..\src\TradeMind.Backtesting.Cli\TradeMind.Backtesting.Cli.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../research/baseline/fixtures/prospective-marker-wire-v1.json"
+                      LogicalName="ProspectiveMarkerWireFixture.json" />
+  </ItemGroup>
 </Project>
