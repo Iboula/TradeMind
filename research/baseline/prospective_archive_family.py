@@ -12,6 +12,10 @@ def inspect_family(schedules, directories):
     Output is a coverage ledger only. The supplied schedule and local archive
     digests cannot independently establish the source or time of collection.
     """
+    return _inspect_family(schedules, directories, archive.verify_archive)
+
+
+def _inspect_family(schedules, directories, replay):
     if set(schedules) != set(quality.HYPOTHESES) or set(directories) != set(quality.HYPOTHESES):
         raise ValueError("Both and only the frozen markets are required")
     calendars = {h: quality.calendar(schedules[h]) for h in quality.HYPOTHESES}
@@ -36,7 +40,7 @@ def inspect_family(schedules, directories):
         first_static = None
         reports = []
         for week in range(quality.WEEKS):
-            result = archive.verify_archive(directories[h][week], h, week, schedules[h])
+            result = replay(directories[h][week], h, week, schedules[h])
             expected_day = (quality.START + timedelta(weeks=week)).isoformat()
             if (result["status"] != "mechanical_replay_passed"
                     or result["instrument"] != h[0] or result["week_start"] != expected_day

@@ -48,6 +48,13 @@ def _static_digest(static):
 
 
 def verify_archive(directory: Path, hypothesis, week: int, schedule) -> dict:
+    """Existing coverage-only public API; never expose prices."""
+    report, _, _ = _replay_archive(directory, hypothesis, week, schedule)
+    return report
+
+
+def _replay_archive(directory: Path, hypothesis, week: int, schedule):
+    """Internal one-read replay snapshot for draft synthetic integration only."""
     if hypothesis not in quality.HYPOTHESES or type(week) is not int or not 0 <= week < quality.WEEKS:
         raise ValueError("Unknown frozen market/week")
     if directory.is_symlink() or not directory.is_dir():
@@ -132,9 +139,10 @@ def verify_archive(directory: Path, hypothesis, week: int, schedule) -> dict:
         if archive.read(quality.MAX_CSV_BYTES + 1) != text.getvalue().encode():
             raise ValueError("Raw evidence does not reproduce archived bars")
     static_digest = _static_digest(static)
-    return {"protocol": "prospective-archive-replay-draft-v1", "status": "mechanical_replay_passed",
+    report = {"protocol": "prospective-archive-replay-draft-v1", "status": "mechanical_replay_passed",
             "research_only": True, "registration_verified": False, "provenance_verified": False,
             "fixed_end_verified": False, "execution_authorized": False,
             "instrument": hypothesis[0], "week_start": start.isoformat(),
             "index_sha256": quality._digest(index_data), "calendar_sha256": calendar_digest,
             "rows": len(bars), "static_contract_sha256": static_digest}
+    return report, tuple(tuple(bars[t]) for t in sorted(bars)), point
