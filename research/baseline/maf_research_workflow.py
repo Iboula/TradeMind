@@ -55,12 +55,11 @@ def build_workflow(raw:bytes,output:Path,adapters:dict,models:dict):
             await asyncio.to_thread(handoff.handoff,raw,output,output.parent/(output.name+"-design.json"))
             await ctx.yield_output("completed_design_review_only")
 
-    return (WorkflowBuilder(name="TradeMindResearchReview")
-            .register_executor(lambda:Validate(id="aggregate-validation"),name="validate")
-            .register_executor(lambda:Debate(id="bounded-debate"),name="debate")
-            .register_executor(lambda:Handoff(id="design-handoff"),name="handoff")
-            .add_edge("validate","debate").add_edge("debate","handoff")
-            .set_start_executor("validate").build())
+    validate=Validate(id="aggregate-validation")
+    debate=Debate(id="bounded-debate")
+    design=Handoff(id="design-handoff")
+    return (WorkflowBuilder(name="TradeMindResearchReview",start_executor=validate)
+            .add_edge(validate,debate).add_edge(debate,design).build())
 
 
 async def run_workflow(raw,output,adapters,models):

@@ -93,25 +93,18 @@ class FakeContext:
 
 
 class FakeBuilder:
-    def __init__(self,name):
-        self.factories={}
+    def __init__(self,*,name,start_executor):
         self.edges={}
-        self.start=None
-    def register_executor(self,factory,name):
-        self.factories[name]=factory
-        return self
+        self.start=start_executor
     def add_edge(self,a,b):
         self.edges[a]=b
-        return self
-    def set_start_executor(self,name):
-        self.start=name
         return self
     def build(self):
         return self
     async def run(self,message):
         key=self.start
         while key:
-            node=self.factories[key]()
+            node=key
             fn=next(getattr(node,n) for n in dir(node) if getattr(getattr(node,n),"_fake_handler",False))
             ctx=FakeContext()
             await fn(message,ctx)
